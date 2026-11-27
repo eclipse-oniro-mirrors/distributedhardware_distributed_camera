@@ -1,0 +1,4 @@
+# Golden samples are frozen wire-protocol byte artifacts (contracts C4):
+# never apply EOL conversion or text normalization to them, on any platform.
+*.bin -text
+*.json -text
