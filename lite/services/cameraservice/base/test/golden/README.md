@@ -1,3 +1,11 @@
+<!--
+ * Copyright (c) 2026 Huawei Device Co., Ltd.
+ * Licensed under the Apache License, Version 2.0 (the "License");
+ * you may not use this file except in compliance with the License.
+ * You may obtain a copy of the License at
+ *
+-->
+
 # 线协议金样库（golden samples）— contracts C4 / design DD-8
 
 本目录是 source↔sink **跨设备线协议的字节级冻结基线**（contracts C4、BR2、EX6）。
