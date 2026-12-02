@@ -1,0 +1,124 @@
+{
+	"meta":	{
+		"contract":	"C4 wire-protocol byte freeze / DD-8 golden regression / BR2 / EX6",
+		"camera_baseline":	"31100a93a3588a15663353e46e431a24fcfe3e64",
+		"producer":	"services/cameraservice/base/test/golden/host/golden_generator.cpp (host g++, standard serializers)",
+		"generated_utc":	"2026-10-14T13:22:24Z",
+		"update_policy":	"regenerate ONLY via master contract flow; any batch golden red = gate failure (EX6)"
+	},
+	"pattern_rule":	"multi-frag payload byte i = (i * 31 + 7) & 0xFF",
+	"samples":	{
+		"capture_info_cmd":	{
+			"file":	"capture_info_cmd.bin",
+			"kind":	"json_cmd",
+			"cmd_class":	"DCameraCaptureInfoCmd",
+			"input":	{
+				"type":	"OPERATION",
+				"dhId":	"dhIdGolden0001",
+				"command":	"CAPTURE",
+				"sceneMode":	0,
+				"userId":	1000,
+				"tokenId":	123456789,
+				"accountId":	"accountIdGolden",
+				"eis":	false,
+				"triggerFirstTokenId":	987654321,
+				"triggerFirstUserId":	1001,
+				"value":	[{
+						"width":	1920,
+						"height":	1080,
+						"format":	1,
+						"dataspace":	8,
+						"isCapture":	false,
+						"encodeType":	2,
+						"streamType":	0,
+						"settings":	[{
+								"type":	5,
+								"value":	"[30,60]"
+							}, {
+								"type":	0,
+								"value":	"{\"golden\":\"package\"}"
+							}]
+					}]
+			},
+			"size":	558
+		},
+		"channel_info_cmd":	{
+			"file":	"channel_info_cmd.bin",
+			"kind":	"json_cmd",
+			"cmd_class":	"DCameraChannelInfoCmd",
+			"input":	{
+				"type":	"OPERATION",
+				"dhId":	"dhIdGolden0001",
+				"command":	"CHANNEL_NEG",
+				"value":	{
+					"sourceDevId":	"sourceDevIdGolden",
+					"detail":	[{
+							"dataSessionFlag":	"dataContinue",
+							"streamType":	0
+						}, {
+							"dataSessionFlag":	"dataSnapshot",
+							"streamType":	1
+						}]
+				}
+			},
+			"size":	279
+		},
+		"metadata_setting_cmd":	{
+			"file":	"metadata_setting_cmd.bin",
+			"kind":	"json_cmd",
+			"cmd_class":	"DCameraMetadataSettingCmd",
+			"input":	{
+				"type":	"OPERATION",
+				"dhId":	"dhIdGolden0001",
+				"command":	"UPDATE_METADATA",
+				"value":	[{
+						"type":	5,
+						"value":	"[15,30]"
+					}, {
+						"type":	1,
+						"value":	"true"
+					}]
+			},
+			"size":	205
+		},
+		"frag_single_packet":	{
+			"file":	"frag_single_packet.bin",
+			"kind":	"frag_packet",
+			"payload_from":	"capture_info_cmd",
+			"header":	{
+				"version":	1,
+				"fragFlag":	4,
+				"dataType":	0,
+				"seqNum":	0,
+				"totalLen":	559,
+				"subSeq":	0,
+				"dataLen":	559
+			},
+			"size":	580
+		},
+		"frag_multi_headers":	{
+			"file":	"frag_multi_headers.bin",
+			"kind":	"frag_multi",
+			"total_len":	4195538,
+			"chunk_len":	4193792,
+			"headers":	[{
+					"version":	1,
+					"fragFlag":	1,
+					"dataType":	0,
+					"seqNum":	0,
+					"totalLen":	4195538,
+					"subSeq":	0,
+					"dataLen":	4193792
+				}, {
+					"version":	1,
+					"fragFlag":	3,
+					"dataType":	0,
+					"seqNum":	0,
+					"totalLen":	4195538,
+					"subSeq":	1,
+					"dataLen":	1746
+				}],
+			"size":	42
+		}
+	}
+}

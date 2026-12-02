@@ -1,0 +1,68 @@
+# Copyright (c) 2026 Huawei Device Co., Ltd.
+# Licensed under the Apache License, Version 2.0 (the "License");
+# you may not use this file except in compliance with the License.
+# You may obtain a copy of the License at
+#
+#     http://www.apache.org/licenses/LICENSE-2.0
+#
+# Unless required by applicable law or agreed to in writing, software
+# distributed under the License is distributed on an "AS IS" BASIS,
+# WITHOUT WARRANTIES OR CONDITIONS OF ANY KIND, either express or implied.
+# See the License for the specific language governing permissions and
+# limitations under the License.
+
+import("//build/lite/config/component/lite_component.gni")
+
+_dc_lite = "//foundation/distributedhardware/distributed_camera/lite"
+
+shared_library("distributed_camera_channel") {
+  include_dirs = [
+    "include",
+    "$_dc_lite/common/include/constants",
+    "$_dc_lite/common/include/utils",
+    "$_dc_lite/services/cameraservice/sourceservice/include/distributedcameramgr/dcameradata/feedingsmoother/base",
+    "$_dc_lite/services/cameraservice/sourceservice/include/distributedcameramgr/dcameradata/feedingsmoother/derived",
+    "$_dc_lite/services/cameraservice/sourceservice/include/distributedcameramgr/dcameradata/feedingsmoother/utils",
+    "$_dc_lite/services/cameraservice/base/include",
+    "$_dc_lite/services/cameraservice/sinkservice/include/distributedcameramgr",
+    "//foundation/distributedhardware/distributed_camera/lite/services/cameraservice/sinkservice/include/distributedcameramgr/interface",
+    "//base/hiviewdfx/hilog_lite/interfaces/native/innerkits",
+    "//third_party/bounds_checking_function/include",
+    "//third_party/cJSON",
+  ]
+
+  sources = [
+    "$_dc_lite/services/cameraservice/base/src/dcamera_event_cmd.cpp",
+    "$_dc_lite/services/cameraservice/base/src/dcamera_info_cmd.cpp",
+    "$_dc_lite/services/cameraservice/base/src/dcamera_sink_frame_info.cpp",
+    "src/dcamera_softbus_latency.cpp",
+    "src/dcamera_channel_sink_impl.cpp",
+    "src/dcamera_channel_source_impl.cpp",
+    "src/dcamera_low_latency.cpp",
+    "src/dcamera_softbus_adapter.cpp",
+    "src/dcamera_softbus_session.cpp",
+    "src/icamera_channel_lite_anchor.cpp",
+  ]
+
+  deps = [
+    "$_dc_lite/common:distributed_camera_utils",
+    "//base/hiviewdfx/hilog_lite/frameworks/featured:hilog_shared",
+    "//build/lite/config/component/cJSON:cjson_shared",
+    "//foundation/communication/dsoftbus/sdk:softbus_client",
+    "//foundation/distributedhardware/distributed_hardware_fwk/lite/utils:distributedhardwareutils",
+    "//third_party/bounds_checking_function:libsec_shared",
+  ]
+
+  defines = [
+    "HI_LOG_ENABLE",
+    "DH_LOG_TAG=\"dcamerachannel\"",
+    "LOG_DOMAIN=0xD004150",
+  ]
+
+  configs -= [ "//build/lite/config:language_cpp" ]
+  cflags_cc = [
+    "-fPIC",
+    "-std=c++17",
+  ]
+  ldflags = [ "-fPIC" ]
+}

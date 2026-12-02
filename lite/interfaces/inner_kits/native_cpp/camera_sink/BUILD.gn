@@ -1,0 +1,65 @@
+﻿# Copyright (c) 2026 Huawei Device Co., Ltd.
+# Licensed under the Apache License, Version 2.0 (the "License");
+# you may not use this file except in compliance with the License.
+# You may obtain a copy of the License at
+#
+#     http://www.apache.org/licenses/LICENSE-2.0
+#
+# Unless required by applicable law or agreed to in writing, software
+# distributed under the License is distributed on an "AS IS" BASIS,
+# WITHOUT WARRANTIES OR CONDITIONS OF ANY KIND, either express or implied.
+# See the License for the specific language governing permissions and
+# limitations under the License.
+
+import("//build/lite/config/component/lite_component.gni")
+
+_dc_lite = "//foundation/distributedhardware/distributed_camera/lite"
+
+shared_library("distributed_camera_sink_sdk") {
+  include_dirs = [
+    "include",
+    "include/callback",
+    "//foundation/distributedhardware/distributed_camera/lite/services/cameraservice/base/include",
+    "//foundation/distributedhardware/distributed_camera/lite/services/cameraservice/sourceservice/include/distributedcameramgr/dcameradata/feedingsmoother/base",
+    "//foundation/distributedhardware/distributed_camera/lite/services/cameraservice/sourceservice/include/distributedcameramgr/dcameradata/feedingsmoother/base",
+    "//foundation/distributedhardware/distributed_camera/lite/services/cameraservice/sourceservice/include/distributedcameramgr/dcameradata/feedingsmoother/derived",
+    "//foundation/distributedhardware/distributed_camera/lite/services/channel/include",
+    "//foundation/distributedhardware/distributed_camera/lite/common/include",
+    "$_dc_lite/common/include/constants",
+    "$_dc_lite/common/include/utils",
+    "$_dc_lite/services/cameraservice/sinkservice/include/distributedcamera",
+    "//foundation/multimedia/camera_lite/frameworks",
+    "//third_party/cJSON",
+    "//foundation/multimedia/camera_lite/interfaces/kits",
+    "$_dc_lite/services/cameraservice/sinkservice/include/distributedcameramgr",
+    "//foundation/distributedhardware/distributed_camera/lite/services/cameraservice/sinkservice/include/distributedcameramgr/interface",
+    "//foundation/distributedhardware/distributed_camera/lite/services/cameraservice/sinkservice/include/distributedcameramgr/listener",
+    "//foundation/distributedhardware/distributed_camera/lite/services/cameraservice/sinkservice/include/distributedcameramgr/callback",
+  ]
+
+  sources = [
+    "src/dcamera_sink_callback.cpp",
+    "src/dcamera_sink_handler.cpp",
+    "src/distributed_camera_sink.cpp",
+  ]
+
+  deps = [
+    "$_dc_lite/common:distributed_camera_utils",
+    "$_dc_lite/services/cameraservice/sinkservice:distributed_camera_sink",
+    "//base/hiviewdfx/hilog_lite/frameworks/featured:hilog_shared",
+    "//foundation/distributedhardware/distributed_hardware_fwk/lite/utils:distributedhardwareutils",
+  ]
+
+  defines = [
+    "HI_LOG_ENABLE",
+    "DH_LOG_TAG=\"dcamerasinkkits\"",
+    "LOG_DOMAIN=0xD004150",
+  ]
+
+  configs -= [ "//build/lite/config:language_cpp" ]
+  cflags_cc = [
+    "-fPIC",
+    "-std=c++17",
+  ]
+  ldflags = [ "-fPIC" ]
+}
