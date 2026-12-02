@@ -1,5 +1,5 @@
 /*
- * Copyright (c) 2021-2023 Huawei Device Co., Ltd.
+ * Copyright (c) 2021-2026 Huawei Device Co., Ltd.
  * Licensed under the Apache License, Version 2.0 (the "License");
  * you may not use this file except in compliance with the License.
  * You may obtain a copy of the License at
@@ -32,26 +32,25 @@ int32_t DCameraSourceCallback::OnNotifyRegResult(const std::string& devId, const
 {
     DHLOGI("DCameraSourceCallback OnNotifyRegResult devId: %{public}s dhId: %{public}s",
         GetAnonyString(devId).c_str(), GetAnonyString(dhId).c_str());
-    std::lock_guard<std::mutex> lock(mapMutex_);
-    auto iter = regCallbacks_.find(reqId);
-    if (iter == regCallbacks_.end()) {
-        DHLOGE("DCameraSourceCallback OnNotifyRegResult not found devId: %{public}s dhId: %{public}s",
-            GetAnonyString(devId).c_str(), GetAnonyString(dhId).c_str());
-        return DCAMERA_NOT_FOUND;
-    }
-
-    if (iter->second == nullptr) {
-        DHLOGE("DCameraSourceCallback OnNotifyRegResult callback is null");
+    std::shared_ptr<RegisterCallback> callback;
+    {
+        std::lock_guard<std::mutex> lock(mapMutex_);
+        auto iter = regCallbacks_.find(reqId);
+        if (iter == regCallbacks_.end()) {
+            DHLOGE("DCameraSourceCallback OnNotifyRegResult not found devId: %{public}s dhId: %{public}s",
+                GetAnonyString(devId).c_str(), GetAnonyString(dhId).c_str());
+            return DCAMERA_NOT_FOUND;
+        }
+        callback = iter->second;
         regCallbacks_.erase(iter);
-        return DCAMERA_BAD_VALUE;
     }
-    
-    int32_t ret = iter->second->OnRegisterResult(devId, dhId, status, data);
+    CHECK_AND_RETURN_RET_LOG(callback == nullptr, DCAMERA_BAD_VALUE,
+        "DCameraSourceCallback OnNotifyRegResult callback is null");
+    int32_t ret = callback->OnRegisterResult(devId, dhId, status, data);
     if (ret != DCAMERA_OK) {
         DHLOGE("DCameraSourceCallback OnNotifyRegResult failed, devId: %{public}s dhId: %{public}s ret: %{public}d",
             GetAnonyString(devId).c_str(), GetAnonyString(dhId).c_str(), ret);
     }
-    regCallbacks_.erase(iter);
     return ret;
 }
 
@@ -60,24 +59,25 @@ int32_t DCameraSourceCallback::OnNotifyUnregResult(const std::string& devId, con
 {
     DHLOGI("DCameraSourceCallback OnNotifyUnregResult devId: %{public}s dhId: %{public}s",
         GetAnonyString(devId).c_str(), GetAnonyString(dhId).c_str());
-    std::lock_guard<std::mutex> lock(mapMutex_);
-    auto iter = unregCallbacks_.find(reqId);
-    if (iter == unregCallbacks_.end()) {
-        DHLOGE("DCameraSourceCallback OnNotifyUnregResult not found devId: %{public}s dhId: %{public}s",
-            GetAnonyString(devId).c_str(), GetAnonyString(dhId).c_str());
-        return DCAMERA_NOT_FOUND;
-    }
-    if (iter->second == nullptr) {
-        DHLOGE("DCameraSourceCallback OnNotifyUnregResult callback is null");
+    std::shared_ptr<UnregisterCallback> callback;
+    {
+        std::lock_guard<std::mutex> lock(mapMutex_);
+        auto iter = unregCallbacks_.find(reqId);
+        if (iter == unregCallbacks_.end()) {
+            DHLOGE("DCameraSourceCallback OnNotifyUnregResult not found devId: %{public}s dhId: %{public}s",
+                GetAnonyString(devId).c_str(), GetAnonyString(dhId).c_str());
+            return DCAMERA_NOT_FOUND;
+        }
+        callback = iter->second;
         unregCallbacks_.erase(iter);
-        return DCAMERA_BAD_VALUE;
     }
-    int32_t ret = iter->second->OnUnregisterResult(devId, dhId, status, data);
+    CHECK_AND_RETURN_RET_LOG(callback == nullptr, DCAMERA_BAD_VALUE,
+        "DCameraSourceCallback OnNotifyUnregResult callback is null");
+    int32_t ret = callback->OnUnregisterResult(devId, dhId, status, data);
     if (ret != DCAMERA_OK) {
         DHLOGE("DCameraSourceCallback OnNotifyUnregResult failed, devId: %{public}s dhId: %{public}s ret: %{public}d",
             GetAnonyString(devId).c_str(), GetAnonyString(dhId).c_str(), ret);
     }
-    unregCallbacks_.erase(iter);
     return ret;
 }
 
@@ -86,11 +86,6 @@ int32_t DCameraSourceCallback::OnHardwareStateChanged(const std::string &devId, 
 {
     DHLOGI("On hardware state changed, devId: %{public}s, dhId: %{public}s, status: %{public}d",
         GetAnonyString(devId).c_str(), dhId.c_str(), status);
-    std::lock_guard<std::mutex> stateLck(stateListenerMtx_);
-    if (stateListener_ == nullptr) {
-        DHLOGE("State listener is null.");
-        return DCAMERA_BAD_VALUE;
-    }
     if (devId.empty() || devId.size() > DID_MAX_SIZE || dhId.empty() || dhId.size() > DID_MAX_SIZE) {
         DHLOGE("devId or dhId is invalid");
         return DCAMERA_BAD_VALUE;
@@ -99,24 +94,31 @@ int32_t DCameraSourceCallback::OnHardwareStateChanged(const std::string &devId, 
         DHLOGE("status in invalid.");
         return DCAMERA_BAD_VALUE;
     }
+    std::shared_ptr<DistributedHardwareStateListener> listener;
+    {
+        std::lock_guard<std::mutex> stateLck(stateListenerMtx_);
+        listener = stateListener_;
+    }
+    CHECK_AND_RETURN_RET_LOG(listener == nullptr, DCAMERA_BAD_VALUE, "State listener is null.");
     BusinessState currentState = static_cast<BusinessState>(status);
-    stateListener_->OnStateChanged(devId, dhId, currentState);
+    listener->OnStateChanged(devId, dhId, currentState);
     return DCAMERA_OK;
 }
 
 int32_t DCameraSourceCallback::OnDataSyncTrigger(const std::string &devId)
 {
     DHLOGI("On data sync trigger, devId: %{public}s", GetAnonyString(devId).c_str());
-    std::lock_guard<std::mutex> triggerLck(triggerListenerMtx_);
     if (devId.empty() || devId.size() > DID_MAX_SIZE) {
         DHLOGE("devId is invalid");
         return DCAMERA_BAD_VALUE;
     }
-    if (triggerListener_ == nullptr) {
-        DHLOGE("Trigger listener is null.");
-        return DCAMERA_BAD_VALUE;
+    std::shared_ptr<DataSyncTriggerListener> listener;
+    {
+        std::lock_guard<std::mutex> triggerLck(triggerListenerMtx_);
+        listener = triggerListener_;
     }
-    triggerListener_->OnDataSyncTrigger(devId);
+    CHECK_AND_RETURN_RET_LOG(listener == nullptr, DCAMERA_BAD_VALUE, "Trigger listener is null.");
+    listener->OnDataSyncTrigger(devId);
     return DCAMERA_OK;
 }
 
