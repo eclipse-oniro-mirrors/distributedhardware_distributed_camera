@@ -38,7 +38,7 @@ DCameraStreamDataProcessProducer::DCameraStreamDataProcessProducer(std::string d
 {
     DHLOGI("DCameraStreamDataProcessProducer Constructor devId %{public}s dhId %{public}s streamType: %{public}d "
         "streamId: %{public}d", GetAnonyString(devId_).c_str(), GetAnonyString(dhId_).c_str(), streamType_, streamId_);
-    state_ = DCAMERA_PRODUCER_STATE_STOP;
+    state_.store(DCAMERA_PRODUCER_STATE_STOP);
     interval_ = DCAMERA_PRODUCER_ONE_MINUTE_MS / DCAMERA_PRODUCER_FPS_DEFAULT;
     photoCount_ = COUNT_INIT_NUM;
     syncRunning_.store(false);
@@ -48,9 +48,9 @@ DCameraStreamDataProcessProducer::DCameraStreamDataProcessProducer(std::string d
 DCameraStreamDataProcessProducer::~DCameraStreamDataProcessProducer()
 {
     DHLOGI("DCameraStreamDataProcessProducer Destructor devId %{public}s dhId %{public}s state: %{public}d streamType"
-        ": %{public}d streamId: %{public}d", GetAnonyString(devId_).c_str(), GetAnonyString(dhId_).c_str(), state_,
-        streamType_, streamId_);
-    if (state_ == DCAMERA_PRODUCER_STATE_START) {
+        ": %{public}d streamId: %{public}d", GetAnonyString(devId_).c_str(), GetAnonyString(dhId_).c_str(),
+        state_.load(), streamType_, streamId_);
+    if (state_.load() == DCAMERA_PRODUCER_STATE_START) {
         Stop();
     }
 }
@@ -59,11 +59,17 @@ void DCameraStreamDataProcessProducer::Start()
 {
     DHLOGI("DCameraStreamDataProcessProducer Start producer devId: %{public}s dhId: %{public}s streamType: %{public}d "
         "streamId: %{public}d", GetAnonyString(devId_).c_str(), GetAnonyString(dhId_).c_str(), streamType_, streamId_);
+    if (state_.load() == DCAMERA_PRODUCER_STATE_START) {
+        DHLOGW("DCameraStreamDataProcessProducer already Started, devId: %{public}s dhId: %{public}s "
+            "streamType: %{public}d streamId: %{public}d", GetAnonyString(devId_).c_str(),
+            GetAnonyString(dhId_).c_str(), streamType_, streamId_);
+        return;
+    }
     camHdiProvider_ = IDCameraProvider::Get(HDF_DCAMERA_EXT_SERVICE);
     if (camHdiProvider_ == nullptr) {
         DHLOGE("camHdiProvider_ is null.");
     }
-    state_ = DCAMERA_PRODUCER_STATE_START;
+    state_.store(DCAMERA_PRODUCER_STATE_START);
     if (streamType_ == CONTINUOUS_FRAME) {
         eventThread_ = std::thread([this]() { this->StartEvent(); });
         {
@@ -89,11 +95,8 @@ void DCameraStreamDataProcessProducer::Stop()
 {
     DHLOGI("DCameraStreamDataProcessProducer Stop devId: %{public}s dhId: %{public}s streamType: %{public}d "
         "streamId: %{public}d state: %{public}d", GetAnonyString(devId_).c_str(), GetAnonyString(dhId_).c_str(),
-        streamType_, streamId_, state_);
-    {
-        std::lock_guard<std::mutex> lock(bufferMutex_);
-        state_ = DCAMERA_PRODUCER_STATE_STOP;
-    }
+        streamType_, streamId_, state_.load());
+    state_.store(DCAMERA_PRODUCER_STATE_STOP);
     if (streamType_ == CONTINUOUS_FRAME) {
         if (smoother_ != nullptr) {
             smoother_->StopSmooth();
@@ -123,12 +126,14 @@ void DCameraStreamDataProcessProducer::Stop()
         }
     } else {
         producerCon_.notify_one();
-        producerThread_.join();
+        if (producerThread_.joinable()) {
+            producerThread_.join();
+        }
     }
     camHdiProvider_ = nullptr;
     DHLOGI("DCameraStreamDataProcessProducer Stop end devId: %{public}s dhId: %{public}s streamType: %{public}d "
         "streamId: %{public}d state: %{public}d", GetAnonyString(devId_).c_str(), GetAnonyString(dhId_).c_str(),
-        streamType_, streamId_, state_);
+        streamType_, streamId_, state_.load());
 }
 
 void DCameraStreamDataProcessProducer::FeedStream(const std::shared_ptr<DataBuffer>& buffer)
@@ -178,27 +183,27 @@ void DCameraStreamDataProcessProducer::LooperSnapShot()
     DHBase dhBase;
     dhBase.deviceId_ = devId_;
     dhBase.dhId_ = dhId_;
-    while (state_ == DCAMERA_PRODUCER_STATE_START) {
+    while (state_.load() == DCAMERA_PRODUCER_STATE_START) {
         std::shared_ptr<DataBuffer> buffer = nullptr;
         {
             std::unique_lock<std::mutex> lock(bufferMutex_);
             producerCon_.wait(lock, [this] {
-                return (!buffers_.empty() || state_ == DCAMERA_PRODUCER_STATE_STOP);
+                return (!buffers_.empty() || state_.load() == DCAMERA_PRODUCER_STATE_STOP);
             });
-            if (state_ == DCAMERA_PRODUCER_STATE_STOP) {
+            if (state_.load() == DCAMERA_PRODUCER_STATE_STOP) {
                 continue;
             }
             if (!buffers_.empty()) {
                 DHLOGI("LooperSnapShot producer get buffer devId: %{public}s dhId: %{public}s streamType: %{public}d "
-                    "streamId: %{public}d state: %{public}d",
-                    GetAnonyString(devId_).c_str(), GetAnonyString(dhId_).c_str(), streamType_, streamId_, state_);
+                    "streamId: %{public}d state: %{public}d", GetAnonyString(devId_).c_str(),
+                    GetAnonyString(dhId_).c_str(), streamType_, streamId_, state_.load());
                 buffer = buffers_.front();
             }
         }
         if (buffer == nullptr) {
             DHLOGI("LooperSnapShot producer get buffer failed devId: %{public}s dhId: %{public}s streamType:"
                 " %{public}d streamId: %{public}d state: %{public}d",
-                GetAnonyString(devId_).c_str(), GetAnonyString(dhId_).c_str(), streamType_, streamId_, state_);
+                GetAnonyString(devId_).c_str(), GetAnonyString(dhId_).c_str(), streamType_, streamId_, state_.load());
             continue;
         }
 #ifdef DUMP_DCAMERA_FILE
@@ -219,7 +224,8 @@ void DCameraStreamDataProcessProducer::LooperSnapShot()
         }
     }
     DHLOGI("LooperSnapShot producer end devId: %s dhId: %s streamType: %{public}d streamId: %{public}d state: "
-        "%{public}d", GetAnonyString(devId_).c_str(), GetAnonyString(dhId_).c_str(), streamType_, streamId_, state_);
+        "%{public}d", GetAnonyString(devId_).c_str(), GetAnonyString(dhId_).c_str(), streamType_, streamId_,
+        state_.load());
 }
 
 bool DCameraStreamDataProcessProducer::UnmarshalIMUData(const std::string& jsonStr, std::vector<uint8_t>& result)

@@ -100,7 +100,7 @@ private:
     std::mutex bufferMutex_;
     std::mutex eventMutex_;
     std::deque<std::shared_ptr<DataBuffer>> buffers_;
-    DCameraProducerState state_;
+    std::atomic<DCameraProducerState> state_;
     uint32_t interval_;
     uint32_t photoCount_;
     int32_t streamId_;

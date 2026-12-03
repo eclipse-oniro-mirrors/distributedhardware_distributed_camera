@@ -377,5 +377,89 @@ HWTEST_F(DCameraSourceCallbackTest, dcamera_source_callback_test_010, TestSize.L
     sourceCallback_->UnRegisterTriggerListener();
     EXPECT_EQ(DCAMERA_OK, ret);
 }
+
+/**
+ * @tc.name: dcamera_source_callback_test_011
+ * @tc.desc: Verify OnNotifyRegResult with nullptr callback returns DCAMERA_BAD_VALUE and erases entry.
+ * @tc.type: FUNC
+ * @tc.require: issue
+ */
+HWTEST_F(DCameraSourceCallbackTest, dcamera_source_callback_test_011, TestSize.Level1)
+{
+    const std::string devId = "devId";
+    const std::string dhId = "dhId";
+    std::string reqId = "reqIdNull";
+    int32_t status = 0;
+    std::string data = "data";
+    std::shared_ptr<RegisterCallback> callback = nullptr;
+    sourceCallback_->PushRegCallback(reqId, callback);
+    int32_t ret = sourceCallback_->OnNotifyRegResult(devId, dhId, reqId, status, data);
+    EXPECT_EQ(DCAMERA_BAD_VALUE, ret);
+    ret = sourceCallback_->OnNotifyRegResult(devId, dhId, reqId, status, data);
+    EXPECT_EQ(DCAMERA_NOT_FOUND, ret);
+}
+
+/**
+ * @tc.name: dcamera_source_callback_test_012
+ * @tc.desc: Verify OnNotifyRegResult auto-erases entry after successful callback.
+ * @tc.type: FUNC
+ * @tc.require: issue
+ */
+HWTEST_F(DCameraSourceCallbackTest, dcamera_source_callback_test_012, TestSize.Level1)
+{
+    const std::string devId = "devId";
+    const std::string dhId = "dhId";
+    std::string reqId = "reqIdAutoErase";
+    int32_t status = 0;
+    std::string data = "data";
+    std::shared_ptr<RegisterCallback> callback = std::make_shared<RegisterCallbackTest>();
+    sourceCallback_->PushRegCallback(reqId, callback);
+    int32_t ret = sourceCallback_->OnNotifyRegResult(devId, dhId, reqId, status, data);
+    EXPECT_EQ(DCAMERA_OK, ret);
+    ret = sourceCallback_->OnNotifyRegResult(devId, dhId, reqId, status, data);
+    EXPECT_EQ(DCAMERA_NOT_FOUND, ret);
+}
+
+/**
+ * @tc.name: dcamera_source_callback_test_013
+ * @tc.desc: Verify OnNotifyUnregResult with nullptr callback returns DCAMERA_BAD_VALUE and erases entry.
+ * @tc.type: FUNC
+ * @tc.require: issue
+ */
+HWTEST_F(DCameraSourceCallbackTest, dcamera_source_callback_test_013, TestSize.Level1)
+{
+    const std::string devId = "devId";
+    const std::string dhId = "dhId";
+    std::string reqId = "reqIdNull";
+    int32_t status = 0;
+    std::string data = "data";
+    std::shared_ptr<UnregisterCallback> callback = nullptr;
+    sourceCallback_->PushUnregCallback(reqId, callback);
+    int32_t ret = sourceCallback_->OnNotifyUnregResult(devId, dhId, reqId, status, data);
+    EXPECT_EQ(DCAMERA_BAD_VALUE, ret);
+    ret = sourceCallback_->OnNotifyUnregResult(devId, dhId, reqId, status, data);
+    EXPECT_EQ(DCAMERA_NOT_FOUND, ret);
+}
+
+/**
+ * @tc.name: dcamera_source_callback_test_014
+ * @tc.desc: Verify OnNotifyUnregResult auto-erases entry after successful callback.
+ * @tc.type: FUNC
+ * @tc.require: issue
+ */
+HWTEST_F(DCameraSourceCallbackTest, dcamera_source_callback_test_014, TestSize.Level1)
+{
+    const std::string devId = "devId";
+    const std::string dhId = "dhId";
+    std::string reqId = "reqIdAutoErase";
+    int32_t status = 0;
+    std::string data = "data";
+    std::shared_ptr<UnregisterCallback> callback = std::make_shared<UnregisterCallbackTest>();
+    sourceCallback_->PushUnregCallback(reqId, callback);
+    int32_t ret = sourceCallback_->OnNotifyUnregResult(devId, dhId, reqId, status, data);
+    EXPECT_EQ(DCAMERA_OK, ret);
+    ret = sourceCallback_->OnNotifyUnregResult(devId, dhId, reqId, status, data);
+    EXPECT_EQ(DCAMERA_NOT_FOUND, ret);
+}
 }
 }

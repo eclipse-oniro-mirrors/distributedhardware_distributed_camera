@@ -100,7 +100,7 @@ void DCameraStreamDataProcessProducerTest::TearDown(void)
 {
     DHLOGI("DCameraStreamDataProcessProducerTest TearDown");
     if (producer_ != nullptr) {
-        if (producer_->state_ == DCameraStreamDataProcessProducer::DCAMERA_PRODUCER_STATE_START) {
+        if (producer_->state_.load() == DCameraStreamDataProcessProducer::DCAMERA_PRODUCER_STATE_START) {
             producer_->Stop();
         }
         producer_ = nullptr;
@@ -226,7 +226,7 @@ HWTEST_F(DCameraStreamDataProcessProducerTest, dcamera_stream_data_process_produ
         std::make_shared<DCameraStreamDataProcessProducer>(TEST_DEVICE_ID, TEST_CAMERA_DH_ID_0, STREAM_ID_1,
         DCStreamType::SNAPSHOT_FRAME);
     streamProcess->LooperSnapShot();
-    streamProcess->state_ = DCameraStreamDataProcessProducer::DCAMERA_PRODUCER_STATE_STOP;
+    streamProcess->state_.store(DCameraStreamDataProcessProducer::DCAMERA_PRODUCER_STATE_STOP);
     streamProcess->LooperSnapShot();
     DHBase dhBase;
     dhBase.deviceId_ = TEST_DEVICE_ID;
@@ -520,7 +520,7 @@ HWTEST_F(DCameraStreamDataProcessProducerTest, Start_001, TestSize.Level1)
     ASSERT_NE(producer_, nullptr);
     producer_->streamType_ = CONTINUOUS_FRAME;
     producer_->Start();
-    EXPECT_EQ(DCameraStreamDataProcessProducer::DCAMERA_PRODUCER_STATE_START, producer_->state_);
+    EXPECT_EQ(DCameraStreamDataProcessProducer::DCAMERA_PRODUCER_STATE_START, producer_->state_.load());
 }
 
 /**
@@ -535,7 +535,41 @@ HWTEST_F(DCameraStreamDataProcessProducerTest, Start_002, TestSize.Level1)
     ASSERT_NE(producer_, nullptr);
     producer_->streamType_ = SNAPSHOT_FRAME;
     producer_->Start();
-    EXPECT_EQ(DCameraStreamDataProcessProducer::DCAMERA_PRODUCER_STATE_START, producer_->state_);
+    EXPECT_EQ(DCameraStreamDataProcessProducer::DCAMERA_PRODUCER_STATE_START, producer_->state_.load());
+}
+
+/**
+ * @tc.name: Start_003
+ * @tc.desc: Verify Start returns early when already started with CONTINUOUS_FRAME.
+ * @tc.type: FUNC
+ * @tc.require: issue
+ */
+HWTEST_F(DCameraStreamDataProcessProducerTest, Start_003, TestSize.Level1)
+{
+    DHLOGI("DCameraStreamDataProcessProducerTest Start_003");
+    ASSERT_NE(producer_, nullptr);
+    producer_->streamType_ = CONTINUOUS_FRAME;
+    producer_->Start();
+    EXPECT_EQ(DCameraStreamDataProcessProducer::DCAMERA_PRODUCER_STATE_START, producer_->state_.load());
+    producer_->Start();
+    EXPECT_EQ(DCameraStreamDataProcessProducer::DCAMERA_PRODUCER_STATE_START, producer_->state_.load());
+}
+
+/**
+ * @tc.name: Start_004
+ * @tc.desc: Verify Start returns early when already started with SNAPSHOT_FRAME.
+ * @tc.type: FUNC
+ * @tc.require: issue
+ */
+HWTEST_F(DCameraStreamDataProcessProducerTest, Start_004, TestSize.Level1)
+{
+    DHLOGI("DCameraStreamDataProcessProducerTest Start_004");
+    ASSERT_NE(producer_, nullptr);
+    producer_->streamType_ = SNAPSHOT_FRAME;
+    producer_->Start();
+    EXPECT_EQ(DCameraStreamDataProcessProducer::DCAMERA_PRODUCER_STATE_START, producer_->state_.load());
+    producer_->Start();
+    EXPECT_EQ(DCameraStreamDataProcessProducer::DCAMERA_PRODUCER_STATE_START, producer_->state_.load());
 }
 
 /**
@@ -550,9 +584,9 @@ HWTEST_F(DCameraStreamDataProcessProducerTest, Stop_001, TestSize.Level1)
     ASSERT_NE(producer_, nullptr);
     producer_->streamType_ = CONTINUOUS_FRAME;
     producer_->Start();
-    EXPECT_EQ(DCameraStreamDataProcessProducer::DCAMERA_PRODUCER_STATE_START, producer_->state_);
+    EXPECT_EQ(DCameraStreamDataProcessProducer::DCAMERA_PRODUCER_STATE_START, producer_->state_.load());
     producer_->Stop();
-    EXPECT_EQ(DCameraStreamDataProcessProducer::DCAMERA_PRODUCER_STATE_STOP, producer_->state_);
+    EXPECT_EQ(DCameraStreamDataProcessProducer::DCAMERA_PRODUCER_STATE_STOP, producer_->state_.load());
 }
 
 /**
@@ -567,9 +601,39 @@ HWTEST_F(DCameraStreamDataProcessProducerTest, Stop_002, TestSize.Level1)
     ASSERT_NE(producer_, nullptr);
     producer_->streamType_ = SNAPSHOT_FRAME;
     producer_->Start();
-    EXPECT_EQ(DCameraStreamDataProcessProducer::DCAMERA_PRODUCER_STATE_START, producer_->state_);
+    EXPECT_EQ(DCameraStreamDataProcessProducer::DCAMERA_PRODUCER_STATE_START, producer_->state_.load());
     producer_->Stop();
-    EXPECT_EQ(DCameraStreamDataProcessProducer::DCAMERA_PRODUCER_STATE_STOP, producer_->state_);
+    EXPECT_EQ(DCameraStreamDataProcessProducer::DCAMERA_PRODUCER_STATE_STOP, producer_->state_.load());
+}
+
+/**
+ * @tc.name: Stop_003
+ * @tc.desc: Verify Stop does not crash when producerThread_ is not joinable (SNAPSHOT_FRAME without Start).
+ * @tc.type: FUNC
+ * @tc.require: issue
+ */
+HWTEST_F(DCameraStreamDataProcessProducerTest, Stop_003, TestSize.Level1)
+{
+    DHLOGI("DCameraStreamDataProcessProducerTest Stop_003");
+    ASSERT_NE(producer_, nullptr);
+    producer_->streamType_ = SNAPSHOT_FRAME;
+    producer_->Stop();
+    EXPECT_EQ(DCameraStreamDataProcessProducer::DCAMERA_PRODUCER_STATE_STOP, producer_->state_.load());
+}
+
+/**
+ * @tc.name: Stop_004
+ * @tc.desc: Verify Stop does not crash when threads are not joinable (CONTINUOUS_FRAME without Start).
+ * @tc.type: FUNC
+ * @tc.require: issue
+ */
+HWTEST_F(DCameraStreamDataProcessProducerTest, Stop_004, TestSize.Level1)
+{
+    DHLOGI("DCameraStreamDataProcessProducerTest Stop_004");
+    ASSERT_NE(producer_, nullptr);
+    producer_->streamType_ = CONTINUOUS_FRAME;
+    producer_->Stop();
+    EXPECT_EQ(DCameraStreamDataProcessProducer::DCAMERA_PRODUCER_STATE_STOP, producer_->state_.load());
 }
 
 /**
