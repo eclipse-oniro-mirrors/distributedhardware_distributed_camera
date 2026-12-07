@@ -642,12 +642,31 @@ void DecodeDataProcess::GetDecoderOutputBuffer(const sptr<IConsumerSurface>& sur
 bool DecodeDataProcess::CopyYuvPlanes(uint8_t *dst, size_t dstSize, const uint8_t *src, int32_t alignedWidth,
     int32_t alignedHeight)
 {
+    if (dst == nullptr || src == nullptr || alignedWidth <= 0 || alignedHeight <= 0) {
+        DHLOGE("CopyYuvPlanes invalid params: alignedWidth=%{public}d, alignedHeight=%{public}d",
+            alignedWidth, alignedHeight);
+        return false;
+    }
     const int32_t frameWidth = sourceConfig_.GetWidth();
     const int32_t frameHeight = sourceConfig_.GetHeight();
     const int32_t strideBytes = alignedWidth;
+    if (frameWidth <= 0 || frameHeight <= 0 || strideBytes <= 0) {
+        DHLOGE("CopyYuvPlanes invalid config: frameWidth=%{public}d, frameHeight=%{public}d, strideBytes=%{public}d",
+            frameWidth, frameHeight, strideBytes);
+        return false;
+    }
+    const size_t dstFrameWidth = static_cast<size_t>(frameWidth);
+    const size_t dstFrameHeight = static_cast<size_t>(frameHeight);
+    const size_t dstStride = static_cast<size_t>(strideBytes);
+    const size_t dstAlignedHeight = static_cast<size_t>(alignedHeight);
+    const size_t yPlaneSize = dstFrameWidth * dstFrameHeight;
+    const size_t totalSize = yPlaneSize + dstFrameWidth * (dstFrameHeight / Y2UV_RATIO);
+    if (dstSize < totalSize) {
+        DHLOGE("CopyYuvPlanes dstSize=%{public}zu < totalSize=%{public}zu", dstSize, totalSize);
+        return false;
+    }
     errno_t err = EOK;
     if (strideBytes == frameWidth && alignedHeight == frameHeight) {
-        /* compact layout: the decoded frame is already contiguous, single copy */
         err = memcpy_s(dst, dstSize, src, dstSize);
         if (err != EOK) {
             DHLOGE("memcpy_s surface buffer failed.");
@@ -656,16 +675,14 @@ bool DecodeDataProcess::CopyYuvPlanes(uint8_t *dst, size_t dstSize, const uint8_
         return true;
     }
     for (int32_t row = 0; (row < frameHeight) && (err == EOK); ++row) {
-        const size_t dstOff = static_cast<size_t>(row) * static_cast<size_t>(frameWidth);
-        const size_t srcOff = static_cast<size_t>(row) * static_cast<size_t>(strideBytes);
-        err = memcpy_s(dst + dstOff, dstSize - dstOff, src + srcOff, static_cast<size_t>(frameWidth));
+        const size_t dstOff = static_cast<size_t>(row) * dstFrameWidth;
+        const size_t srcOff = static_cast<size_t>(row) * dstStride;
+        err = memcpy_s(dst + dstOff, dstSize - dstOff, src + srcOff, dstFrameWidth);
     }
     for (int32_t row = 0; (row < frameHeight / Y2UV_RATIO) && (err == EOK); ++row) {
-        const size_t dstOff = static_cast<size_t>(frameWidth) * static_cast<size_t>(frameHeight) +
-            static_cast<size_t>(row) * static_cast<size_t>(frameWidth);
-        const size_t srcOff = static_cast<size_t>(strideBytes) * static_cast<size_t>(alignedHeight) +
-            static_cast<size_t>(row) * static_cast<size_t>(strideBytes);
-        err = memcpy_s(dst + dstOff, dstSize - dstOff, src + srcOff, static_cast<size_t>(frameWidth));
+        const size_t dstOff = yPlaneSize + static_cast<size_t>(row) * dstFrameWidth;
+        const size_t srcOff = dstStride * dstAlignedHeight + static_cast<size_t>(row) * dstStride;
+        err = memcpy_s(dst + dstOff, dstSize - dstOff, src + srcOff, dstFrameWidth);
     }
     if (err != EOK) {
         DHLOGE("memcpy_s surface buffer failed.");
