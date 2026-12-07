@@ -29,6 +29,7 @@ namespace DistributedHardware {
 const std::string ENUM_VIDEOFORMAT_STRINGS[] = {
     "YUVI420", "NV12", "NV21", "RGBA_8888"
 };
+constexpr int32_t MAX_DECODER_HEIGHT_PADDING = 64;
 
 DecodeDataProcess::~DecodeDataProcess()
 {
@@ -769,7 +770,6 @@ bool DecodeDataProcess::IsCorrectSurfaceBuffer(const sptr<SurfaceBuffer>& surBuf
          * inside the buffer, and the decoder may pad the height by at most
          * MAX_DECODER_HEIGHT_PADDING lines. This keeps the strict window without assuming
          * any particular vendor alignment granularity. */
-        constexpr int32_t MAX_DECODER_HEIGHT_PADDING = 64;
         bool isGeometryValid = (surBuf->GetWidth() >= sourceConfig_.GetWidth()) &&
             (surBuf->GetHeight() >= sourceConfig_.GetHeight()) &&
             (surBuf->GetHeight() <= sourceConfig_.GetHeight() + MAX_DECODER_HEIGHT_PADDING);
