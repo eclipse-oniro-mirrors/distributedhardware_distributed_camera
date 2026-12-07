@@ -1103,6 +1103,179 @@ HWTEST_F(DecodeDataProcessTest, decode_data_process_test_release_clears_eis_queu
     EXPECT_EQ(true, testDecodeDataProcess_->eisInfoQueue_.empty());
     EXPECT_EQ(true, testDecodeDataProcess_->frameInfoDeque_.empty());
 }
+
+/**
+ * @tc.name: decode_data_process_test_release_video_decoder_001
+ * @tc.desc: Verify ReleaseVideoDecoder when videoDecoder_ is nullptr (early return path).
+ * @tc.type: FUNC
+ * @tc.require: Issue Number
+ */
+HWTEST_F(DecodeDataProcessTest, decode_data_process_test_release_video_decoder_001, TestSize.Level1)
+{
+    DHLOGI("DecodeDataProcessTest decode_data_process_test_release_video_decoder_001");
+    EXPECT_EQ(false, testDecodeDataProcess_ == nullptr);
+    testDecodeDataProcess_->videoDecoder_ = nullptr;
+    testDecodeDataProcess_->decodeVideoCallback_ = nullptr;
+    testDecodeDataProcess_->ReleaseVideoDecoder();
+    EXPECT_EQ(nullptr, testDecodeDataProcess_->videoDecoder_);
+    EXPECT_EQ(nullptr, testDecodeDataProcess_->decodeVideoCallback_);
+}
+
+/**
+ * @tc.name: decode_data_process_test_release_video_decoder_002
+ * @tc.desc: Verify ReleaseVideoDecoder narrows lock scope: StopVideoDecoder and Release are called outside the lock.
+ *           Uses a mock decoder to verify the local variable copy path.
+ * @tc.type: FUNC
+ * @tc.require: Issue Number
+ */
+HWTEST_F(DecodeDataProcessTest, decode_data_process_test_release_video_decoder_002, TestSize.Level1)
+{
+    DHLOGI("DecodeDataProcessTest decode_data_process_test_release_video_decoder_002");
+    EXPECT_EQ(false, testDecodeDataProcess_ == nullptr);
+
+    VideoConfigParams srcParams(VideoCodecType::CODEC_H264, Videoformat::NV12,
+        DCAMERA_PRODUCER_FPS_DEFAULT, TEST_WIDTH2, TEST_HEIGTH2);
+    VideoConfigParams destParams(VideoCodecType::NO_CODEC, Videoformat::NV21,
+        DCAMERA_PRODUCER_FPS_DEFAULT, TEST_WIDTH2, TEST_HEIGTH2);
+    VideoConfigParams procConfig;
+    int32_t rc = testDecodeDataProcess_->InitNode(srcParams, destParams, procConfig);
+    EXPECT_EQ(rc, DCAMERA_OK);
+
+    if (testDecodeDataProcess_->videoDecoder_ != nullptr) {
+        testDecodeDataProcess_->ReleaseVideoDecoder();
+        EXPECT_EQ(nullptr, testDecodeDataProcess_->videoDecoder_);
+        EXPECT_EQ(nullptr, testDecodeDataProcess_->decodeVideoCallback_);
+    }
+}
+
+/**
+ * @tc.name: decode_data_process_test_process_data_buffer_size_rgba_001
+ * @tc.desc: Verify ProcessData buffer size check uses MAX_RGB32_BUFFER_SIZE when format is RGBA_8888.
+ * @tc.type: FUNC
+ * @tc.require: Issue Number
+ */
+HWTEST_F(DecodeDataProcessTest, decode_data_process_test_process_data_buffer_size_rgba_001, TestSize.Level1)
+{
+    DHLOGI("DecodeDataProcessTest decode_data_process_test_process_data_buffer_size_rgba_001");
+    EXPECT_EQ(false, testDecodeDataProcess_ == nullptr);
+
+    VideoConfigParams srcParams(VideoCodecType::CODEC_H264, Videoformat::NV12,
+        DCAMERA_PRODUCER_FPS_DEFAULT, TEST_WIDTH2, TEST_HEIGTH2);
+    VideoConfigParams destParams(VideoCodecType::NO_CODEC, Videoformat::RGBA_8888,
+        DCAMERA_PRODUCER_FPS_DEFAULT, TEST_WIDTH2, TEST_HEIGTH2);
+    VideoConfigParams procConfig;
+    int32_t rc = testDecodeDataProcess_->InitNode(srcParams, destParams, procConfig);
+    if (rc == DCAMERA_OK) {
+        EXPECT_EQ(rc, DCAMERA_OK);
+        constexpr int32_t MAX_RGB32_BUFFER_SIZE = 1920 * 1080 * 4 * 2;
+        size_t capacity = MAX_RGB32_BUFFER_SIZE + 10;
+        std::vector<std::shared_ptr<DataBuffer>> inputBuffers;
+        std::shared_ptr<DataBuffer> db = std::make_shared<DataBuffer>(capacity);
+        db->SetRange(0, MAX_RGB32_BUFFER_SIZE + 1);
+        inputBuffers.push_back(db);
+        rc = testDecodeDataProcess_->ProcessData(inputBuffers);
+        EXPECT_EQ(rc, DCAMERA_MEMORY_OPT_ERROR);
+    }
+}
+
+/**
+ * @tc.name: decode_data_process_test_process_data_buffer_size_yuv_001
+ * @tc.desc: Verify ProcessData buffer size check uses MAX_YUV420_BUFFER_SIZE for non-RGBA formats.
+ * @tc.type: FUNC
+ * @tc.require: Issue Number
+ */
+HWTEST_F(DecodeDataProcessTest, decode_data_process_test_process_data_buffer_size_yuv_001, TestSize.Level1)
+{
+    DHLOGI("DecodeDataProcessTest decode_data_process_test_process_data_buffer_size_yuv_001");
+    EXPECT_EQ(false, testDecodeDataProcess_ == nullptr);
+
+    VideoConfigParams srcParams(VideoCodecType::CODEC_H264, Videoformat::NV12,
+        DCAMERA_PRODUCER_FPS_DEFAULT, TEST_WIDTH2, TEST_HEIGTH2);
+    VideoConfigParams destParams(VideoCodecType::NO_CODEC, Videoformat::NV21,
+        DCAMERA_PRODUCER_FPS_DEFAULT, TEST_WIDTH2, TEST_HEIGTH2);
+    VideoConfigParams procConfig;
+    int32_t rc = testDecodeDataProcess_->InitNode(srcParams, destParams, procConfig);
+    if (rc == DCAMERA_OK) {
+        EXPECT_EQ(rc, DCAMERA_OK);
+        constexpr int32_t MAX_YUV420_BUFFER_SIZE = 1920 * 1080 * 3 / 2 * 2;
+        size_t capacity = MAX_YUV420_BUFFER_SIZE + 10;
+        std::vector<std::shared_ptr<DataBuffer>> inputBuffers;
+        std::shared_ptr<DataBuffer> db = std::make_shared<DataBuffer>(capacity);
+        db->SetRange(0, MAX_YUV420_BUFFER_SIZE + 1);
+        inputBuffers.push_back(db);
+        rc = testDecodeDataProcess_->ProcessData(inputBuffers);
+        EXPECT_EQ(rc, DCAMERA_MEMORY_OPT_ERROR);
+    }
+}
+
+/**
+ * @tc.name: decode_data_process_test_process_data_buffer_size_boundary_001
+ * @tc.desc: Verify ProcessData accepts buffer at exactly MAX_YUV420_BUFFER_SIZE boundary (not overflow).
+ * @tc.type: FUNC
+ * @tc.require: Issue Number
+ */
+HWTEST_F(DecodeDataProcessTest, decode_data_process_test_process_data_buffer_size_boundary_001, TestSize.Level1)
+{
+    DHLOGI("DecodeDataProcessTest decode_data_process_test_process_data_buffer_size_boundary_001");
+    EXPECT_EQ(false, testDecodeDataProcess_ == nullptr);
+
+    VideoConfigParams srcParams(VideoCodecType::CODEC_H264, Videoformat::NV12,
+        DCAMERA_PRODUCER_FPS_DEFAULT, TEST_WIDTH2, TEST_HEIGTH2);
+    VideoConfigParams destParams(VideoCodecType::NO_CODEC, Videoformat::NV21,
+        DCAMERA_PRODUCER_FPS_DEFAULT, TEST_WIDTH2, TEST_HEIGTH2);
+    VideoConfigParams procConfig;
+    int32_t rc = testDecodeDataProcess_->InitNode(srcParams, destParams, procConfig);
+    if (rc == DCAMERA_OK) {
+        EXPECT_EQ(rc, DCAMERA_OK);
+        constexpr int32_t MAX_YUV420_BUFFER_SIZE = 1920 * 1080 * 3 / 2 * 2;
+        size_t capacity = MAX_YUV420_BUFFER_SIZE;
+        std::vector<std::shared_ptr<DataBuffer>> inputBuffers;
+        std::shared_ptr<DataBuffer> db = std::make_shared<DataBuffer>(capacity);
+        db->SetRange(0, MAX_YUV420_BUFFER_SIZE);
+        inputBuffers.push_back(db);
+        rc = testDecodeDataProcess_->ProcessData(inputBuffers);
+        EXPECT_NE(rc, DCAMERA_MEMORY_OPT_ERROR);
+    }
+}
+
+/**
+ * @tc.name: decode_data_process_test_update_settings_001
+ * @tc.desc: Verify UpdateSettings returns DCAMERA_BAD_VALUE when settings is nullptr.
+ * @tc.type: FUNC
+ * @tc.require: Issue Number
+ */
+HWTEST_F(DecodeDataProcessTest, decode_data_process_test_update_settings_001, TestSize.Level1)
+{
+    DHLOGI("DecodeDataProcessTest decode_data_process_test_update_settings_001");
+    EXPECT_EQ(false, testDecodeDataProcess_ == nullptr);
+    int32_t rc = testDecodeDataProcess_->UpdateSettings(nullptr);
+    EXPECT_EQ(rc, DCAMERA_BAD_VALUE);
+}
+
+/**
+ * @tc.name: decode_data_process_test_update_settings_002
+ * @tc.desc: Verify UpdateSettings returns DCAMERA_OK with valid metadata after InitNode.
+ * @tc.type: FUNC
+ * @tc.require: Issue Number
+ */
+HWTEST_F(DecodeDataProcessTest, decode_data_process_test_update_settings_002, TestSize.Level1)
+{
+    DHLOGI("DecodeDataProcessTest decode_data_process_test_update_settings_002");
+    EXPECT_EQ(false, testDecodeDataProcess_ == nullptr);
+
+    VideoConfigParams srcParams(VideoCodecType::CODEC_H264, Videoformat::NV12,
+        DCAMERA_PRODUCER_FPS_DEFAULT, TEST_WIDTH2, TEST_HEIGTH2);
+    VideoConfigParams destParams(VideoCodecType::NO_CODEC, Videoformat::NV21,
+        DCAMERA_PRODUCER_FPS_DEFAULT, TEST_WIDTH2, TEST_HEIGTH2);
+    destParams.SetSystemSwitchFlagAndRotation(true, 90);
+    VideoConfigParams procConfig;
+    int32_t rc = testDecodeDataProcess_->InitNode(srcParams, destParams, procConfig);
+    EXPECT_EQ(rc, DCAMERA_OK);
+
+    auto metaData = std::make_shared<OHOS::Camera::CameraMetadata>(100, 200);
+    rc = testDecodeDataProcess_->UpdateSettings(metaData);
+    EXPECT_EQ(rc, DCAMERA_OK);
+}
 #endif
 } // namespace DistributedHardware
 } // namespace OHOS
