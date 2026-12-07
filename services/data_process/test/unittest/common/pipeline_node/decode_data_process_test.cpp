@@ -709,401 +709,7 @@ HWTEST_F(DecodeDataProcessTest, decode_data_process_test_021, TestSize.Level1)
     EXPECT_EQ(rc, DCAMERA_OK);
 }
 
-#ifndef DCAMERA_SUPPORT_FFMPEG
-/**
- * @tc.name: decode_data_process_test_022
- * @tc.desc: Verify CopyDecodedImage func.
- * @tc.type: FUNC
- * @tc.require: Issue Number
- */
-HWTEST_F(DecodeDataProcessTest, decode_data_process_test_022, TestSize.Level1)
-{
-    DHLOGI("DecodeDataProcessTest decode_data_process_test_022");
-    EXPECT_EQ(false, testDecodeDataProcess_ == nullptr);
-
-    VideoConfigParams srcParams(VideoCodecType::CODEC_H264,
-                                Videoformat::NV12,
-                                DCAMERA_PRODUCER_FPS_DEFAULT,
-                                TEST_WIDTH2,
-                                TEST_HEIGTH2);
-    VideoConfigParams destParams(VideoCodecType::NO_CODEC,
-                                 Videoformat::NV21,
-                                 DCAMERA_PRODUCER_FPS_DEFAULT,
-                                 TEST_WIDTH2,
-                                 TEST_HEIGTH2);
-    VideoConfigParams procConfig;
-    int32_t rc = testDecodeDataProcess_->InitNode(srcParams, destParams, procConfig);
-    EXPECT_EQ(rc, DCAMERA_OK);
-
-    sptr<SurfaceBuffer> surBuf = nullptr;
-    int32_t alignedWidth = TEST_WIDTH;
-    int32_t alignedHeight = TEST_HEIGTH;
-    testDecodeDataProcess_->CopyDecodedImage(surBuf, alignedWidth, alignedHeight);
-    EXPECT_EQ(rc, DCAMERA_OK);
-}
-
-/**
- * @tc.name: decode_data_process_test_023
- * @tc.desc: Verify CopyDecodedImage func.
- * @tc.type: FUNC
- * @tc.require: Issue Number
- */
-HWTEST_F(DecodeDataProcessTest, decode_data_process_test_023, TestSize.Level1)
-{
-    DHLOGI("DecodeDataProcessTest decode_data_process_test_023");
-    EXPECT_EQ(false, testDecodeDataProcess_ == nullptr);
-    int dstSizeY = TEST_WIDTH * TEST_HEIGTH;
-    int dstSizeUV = TEST_WIDTH * TEST_HEIGTH / 4;
-    uint8_t* srcY = (uint8_t *)malloc(dstSizeY);
-    int srcStrideY = TEST_WIDTH;
-    uint8_t* srcUV = (uint8_t *)malloc(dstSizeUV);
-    int srcStrideUV = TEST_WIDTH / 2;
-    int srcWidth = TEST_WIDTH;
-    int srcHeight = TEST_HEIGTH;
-    uint8_t* dstY = static_cast<uint8_t*>(aligned_alloc(16, dstSizeY));
-    int dstStrideY = TEST_WIDTH;
-    uint8_t* dstU = static_cast<uint8_t*>(aligned_alloc(16, dstSizeUV));
-    int dstStrideU = TEST_WIDTH;
-    uint8_t* dstV = static_cast<uint8_t*>(aligned_alloc(16, dstSizeUV));
-    int dstStrideV = TEST_WIDTH;
-    int angleDegrees = 0;
-    ImageDataInfo srcInfo = { .width = srcWidth, .height = srcHeight,
-        .dataY = srcY, .strideY = srcStrideY, .dataU = srcUV, .strideU = srcStrideUV };
-    ImageDataInfo dstInfo = { .dataY = dstY, .strideY = dstStrideY, .dataU = dstU, .strideU = dstStrideU,
-        .dataV = dstV, .strideV = dstStrideV };
-    srcInfo.dataY = nullptr;
-    bool ret = testDecodeDataProcess_->UniversalRotateCropAndPadNv12ToI420(srcInfo, dstInfo, angleDegrees);
-    EXPECT_EQ(ret, false);
-    srcInfo.dataY = srcY;
-    srcInfo.width = 0;
-    ret = testDecodeDataProcess_->UniversalRotateCropAndPadNv12ToI420(srcInfo, dstInfo, angleDegrees);
-    EXPECT_EQ(ret, false);
-    srcInfo.width = TEST_WIDTH;
-    ret = testDecodeDataProcess_->UniversalRotateCropAndPadNv12ToI420(srcInfo, dstInfo, angleDegrees);
-    EXPECT_EQ(ret, true);
-    angleDegrees = 90;
-    ret = testDecodeDataProcess_->UniversalRotateCropAndPadNv12ToI420(srcInfo, dstInfo, angleDegrees);
-    EXPECT_EQ(ret, true);
-    free(srcY);
-    free(srcUV);
-    free(dstY);
-    free(dstU);
-    free(dstV);
-}
-
-/**
- * @tc.name: decode_data_process_test_024
- * @tc.desc: Verify I420CopyBySystemSwitch func.
- * @tc.type: FUNC
- * @tc.require: Issue Number
- */
-HWTEST_F(DecodeDataProcessTest, decode_data_process_test_024, TestSize.Level1)
-{
-    DHLOGI("DecodeDataProcessTest decode_data_process_test_024");
-    EXPECT_EQ(false, testDecodeDataProcess_ == nullptr);
-    int dstSizeY = TEST_WIDTH * TEST_HEIGTH;
-    int dstSizeUV = TEST_WIDTH * TEST_HEIGTH / 4;
-    uint8_t* rotatedY = (uint8_t *)malloc(dstSizeY);
-    int rotatedStrideY = TEST_WIDTH;
-    uint8_t* rotatedU = (uint8_t *)malloc(dstSizeUV);
-    int rotatedStrideU = TEST_WIDTH / 2;
-    uint8_t* rotatedV = (uint8_t *)malloc(dstSizeUV);
-    int rotatedStrideV = TEST_WIDTH / 2;
-
-    uint8_t* dstY = static_cast<uint8_t*>(aligned_alloc(16, dstSizeY));
-    int dstStrideY = TEST_WIDTH;
-    uint8_t* dstU = static_cast<uint8_t*>(aligned_alloc(16, dstSizeUV));
-    int dstStrideU = TEST_WIDTH / 2;
-    uint8_t* dstV = static_cast<uint8_t*>(aligned_alloc(16, dstSizeUV));
-    int dstStrideV = TEST_WIDTH / 2;
-
-    int srcWidth = TEST_WIDTH;
-    int srcHeight = TEST_HEIGTH;
-    int rotatedWidth = TEST_WIDTH;
-    int rotatedHeight = TEST_HEIGTH;
-    int normalizedAngle = 90;
-    ImageDataInfo rotateInfo = { .width = rotatedWidth, .height = rotatedHeight, .dataY = rotatedY,
-        .strideY = rotatedStrideY, .dataU = rotatedU, .strideU = rotatedStrideU, .dataV = rotatedV,
-        .strideV = rotatedStrideV };
-    ImageDataInfo dstInfo = { .width = TEST_WIDTH, .height = TEST_HEIGTH, .dataY = dstY,
-        .strideY = dstStrideY, .dataU = dstU, .strideU = dstStrideU, .dataV = dstV,
-        .strideV = dstStrideV };
-    bool ret = testDecodeDataProcess_->I420CopyBySystemSwitch(rotateInfo, dstInfo, 0, srcHeight, normalizedAngle);
-    EXPECT_EQ(ret, false);
-    ret = testDecodeDataProcess_->I420CopyBySystemSwitch(rotateInfo, dstInfo, srcWidth, srcHeight, normalizedAngle);
-    EXPECT_EQ(ret, true);
-    normalizedAngle = 0;
-    ret = testDecodeDataProcess_->I420CopyBySystemSwitch(rotateInfo, dstInfo, srcWidth, srcHeight, normalizedAngle);
-    EXPECT_EQ(ret, true);
-    free(rotatedY);
-    free(rotatedU);
-    free(rotatedV);
-    free(dstY);
-    free(dstU);
-    free(dstV);
-}
-
-/**
- * @tc.name: decode_data_process_test_025
- * @tc.desc: Verify InitNode func.
- * @tc.type: FUNC
- * @tc.require: Issue Number
- */
-HWTEST_F(DecodeDataProcessTest, decode_data_process_test_025, TestSize.Level1)
-{
-    DHLOGI("DecodeDataProcessTest decode_data_process_test_025");
-    EXPECT_EQ(false, testDecodeDataProcess_ == nullptr);
-
-    VideoConfigParams srcParams(VideoCodecType::CODEC_H264,
-                                Videoformat::NV12,
-                                DCAMERA_PRODUCER_FPS_DEFAULT,
-                                TEST_WIDTH2,
-                                TEST_HEIGTH2);
-    VideoConfigParams destParams(VideoCodecType::NO_CODEC,
-                                 Videoformat::NV21,
-                                 DCAMERA_PRODUCER_FPS_DEFAULT,
-                                 TEST_WIDTH2,
-                                 TEST_HEIGTH2);
-    destParams.SetSystemSwitchFlagAndRotation(true, 90);
-    VideoConfigParams procConfig;
-    int32_t rc = testDecodeDataProcess_->InitNode(srcParams, destParams, procConfig);
-    EXPECT_EQ(rc, DCAMERA_OK);
-    testDecodeDataProcess_->ReleaseProcessNode();
-
-    destParams.SetSystemSwitchFlagAndRotation(true, 0);
-    rc = testDecodeDataProcess_->InitNode(srcParams, destParams, procConfig);
-    EXPECT_EQ(rc, DCAMERA_OK);
-    testDecodeDataProcess_->ReleaseProcessNode();
-
-    destParams.SetSystemSwitchFlagAndRotation(false, 0);
-    rc = testDecodeDataProcess_->InitNode(srcParams, destParams, procConfig);
-    EXPECT_EQ(rc, DCAMERA_OK);
-    testDecodeDataProcess_->ReleaseProcessNode();
-}
-
-/**
- * @tc.name: decode_data_process_test_026
- * @tc.desc: Verify ParseAngle func.
- * @tc.type: FUNC
- * @tc.require: Issue Number
- */
-HWTEST_F(DecodeDataProcessTest, decode_data_process_test_026, TestSize.Level1)
-{
-    DHLOGI("DecodeDataProcessTest decode_data_process_test_026");
-    EXPECT_EQ(false, testDecodeDataProcess_ == nullptr);
-
-    OpenSourceLibyuv::RotationMode mode = testDecodeDataProcess_->ParseAngle(0);
-    EXPECT_EQ(mode, OpenSourceLibyuv::RotationMode::kRotate0);
-
-    mode = testDecodeDataProcess_->ParseAngle(90);
-    EXPECT_EQ(mode, OpenSourceLibyuv::RotationMode::kRotate90);
-    
-    mode = testDecodeDataProcess_->ParseAngle(180);
-    EXPECT_EQ(mode, OpenSourceLibyuv::RotationMode::kRotate180);
-
-    mode = testDecodeDataProcess_->ParseAngle(270);
-    EXPECT_EQ(mode, OpenSourceLibyuv::RotationMode::kRotate270);
-
-    mode = testDecodeDataProcess_->ParseAngle(360);
-    EXPECT_EQ(mode, OpenSourceLibyuv::RotationMode::kRotate0);
-
-    mode = testDecodeDataProcess_->ParseAngle(1);
-    EXPECT_EQ(mode, OpenSourceLibyuv::RotationMode::kRotate0);
-}
-
-/**
- * @tc.name: decode_data_process_test_027
- * @tc.desc: Verify CheckParameters func.
- * @tc.type: FUNC
- * @tc.require: Issue Number
- */
-HWTEST_F(DecodeDataProcessTest, decode_data_process_test_027, TestSize.Level1)
-{
-    DHLOGI("DecodeDataProcessTest decode_data_process_test_027");
-    EXPECT_EQ(false, testDecodeDataProcess_ == nullptr);
-    uint8_t* bytes = (uint8_t *)malloc(1);
-    ImageDataInfo srcInfo = {0};
-    ImageDataInfo dstInfo = {0};
-
-    srcInfo.dataY = nullptr;
-    EXPECT_FALSE(testDecodeDataProcess_->CheckParameters(srcInfo, dstInfo));
-
-    srcInfo.dataY = bytes;
-    srcInfo.dataU = nullptr;
-    EXPECT_FALSE(testDecodeDataProcess_->CheckParameters(srcInfo, dstInfo));
-
-    srcInfo.dataU = bytes;
-    srcInfo.dataV = nullptr;
-    EXPECT_FALSE(testDecodeDataProcess_->CheckParameters(srcInfo, dstInfo));
-
-    srcInfo.dataV = bytes;
-    dstInfo.dataY = nullptr;
-    EXPECT_FALSE(testDecodeDataProcess_->CheckParameters(srcInfo, dstInfo));
-
-    dstInfo.dataY = bytes;
-    dstInfo.dataU = nullptr;
-    EXPECT_FALSE(testDecodeDataProcess_->CheckParameters(srcInfo, dstInfo));
-
-    dstInfo.dataU = bytes;
-    dstInfo.dataV = nullptr;
-    EXPECT_FALSE(testDecodeDataProcess_->CheckParameters(srcInfo, dstInfo));
-
-    dstInfo.dataV = bytes;
-    srcInfo.width = -1;
-    EXPECT_FALSE(testDecodeDataProcess_->CheckParameters(srcInfo, dstInfo));
-
-    srcInfo.width = 1920;
-    srcInfo.height = -1;
-    EXPECT_FALSE(testDecodeDataProcess_->CheckParameters(srcInfo, dstInfo));
-
-    free(bytes);
-}
-
-/**
- * @tc.name: decode_data_process_test_028
- * @tc.desc: Verify decode data process func.
- * @tc.type: FUNC
- * @tc.require: Issue Number
- */
-HWTEST_F(DecodeDataProcessTest, decode_data_process_test_028, TestSize.Level1)
-{
-    DHLOGI("DecodeDataProcessTest decode_data_process_test_028");
-    EXPECT_EQ(false, testDecodeDataProcess_ == nullptr);
-
-    VideoConfigParams srcParams(VideoCodecType::CODEC_H264,
-                                Videoformat::NV12,
-                                DCAMERA_PRODUCER_FPS_DEFAULT,
-                                TEST_WIDTH2,
-                                TEST_HEIGTH2);
-    VideoConfigParams destParams(VideoCodecType::NO_CODEC,
-                                 Videoformat::NV21,
-                                 DCAMERA_PRODUCER_FPS_DEFAULT,
-                                 TEST_WIDTH2,
-                                 TEST_HEIGTH2);
-    VideoConfigParams procConfig;
-    int32_t rc = testDecodeDataProcess_->InitNode(srcParams, destParams, procConfig);
-    EXPECT_EQ(rc, DCAMERA_OK);
-
-    sptr<SurfaceBuffer> surBuf = nullptr;
-    int32_t alignedWidth = TEST_WIDTH;
-    int32_t alignedHeight = TEST_HEIGTH;
-    testDecodeDataProcess_->CopyDecodedImage(surBuf, alignedWidth, alignedHeight);
-    EXPECT_EQ(rc, DCAMERA_OK);
-
-    destParams.SetSystemSwitchFlagAndRotation(true, 90);
-    testDecodeDataProcess_->CopyDecodedImage(surBuf, alignedWidth, alignedHeight);
-    EXPECT_EQ(rc, DCAMERA_OK);
-
-    alignedWidth = -1;
-    testDecodeDataProcess_->CopyDecodedImage(surBuf, alignedWidth, alignedHeight);
-    EXPECT_EQ(rc, DCAMERA_OK);
-
-    destParams.SetSystemSwitchFlagAndRotation(false, 90);
-    testDecodeDataProcess_->CopyDecodedImage(surBuf, alignedWidth, alignedHeight);
-    EXPECT_EQ(rc, DCAMERA_OK);
-}
-
-/**
- * @tc.name: decode_data_process_test_029
- * @tc.desc: Verify decode data process func.
- * @tc.type: FUNC
- * @tc.require: Issue Number
- */
-HWTEST_F(DecodeDataProcessTest, decode_data_process_test_029, TestSize.Level1)
-{
-    DHLOGI("DecodeDataProcessTest decode_data_process_test_029");
-    uint8_t* dataY = nullptr;
-    uint8_t* dataU = (uint8_t *)malloc(1);
-    uint8_t* dataV = (uint8_t *)malloc(1);
-    bool rc = testDecodeDataProcess_->FreeYUVBuffer(dataY, dataU, dataU);
-    EXPECT_EQ(rc, true);
-
-    dataY = (uint8_t *)malloc(1);
-    dataU = nullptr;
-    dataV = (uint8_t *)malloc(1);
-    rc = testDecodeDataProcess_->FreeYUVBuffer(dataY, dataU, dataU);
-    EXPECT_EQ(rc, true);
-    dataY = (uint8_t *)malloc(1);
-    dataU = (uint8_t *)malloc(1);;
-    dataV = nullptr;
-    rc = testDecodeDataProcess_->FreeYUVBuffer(dataY, dataU, dataV);
-    EXPECT_EQ(rc, true);
-}
-
-/**
- * @tc.name: decode_data_process_test_030
- * @tc.desc: Verify decode UpdateSettings func.
- * @tc.type: FUNC
- * @tc.require: Issue Number
- */
-HWTEST_F(DecodeDataProcessTest, decode_data_process_test_030, TestSize.Level1)
-{
-    DHLOGI("DecodeDataProcessTest decode_data_process_test_030");
-    int32_t rc = testDecodeDataProcess_->UpdateSettings(nullptr);
-    EXPECT_EQ(rc, DCAMERA_BAD_VALUE);
-
-    auto metaData = std::make_shared<OHOS::Camera::CameraMetadata>(100, 200);
-
-    rc = testDecodeDataProcess_->UpdateSettings(metaData);
-    EXPECT_EQ(rc, DCAMERA_OK);
-
-    VideoConfigParams srcParams(VideoCodecType::CODEC_H264, Videoformat::NV12, DCAMERA_PRODUCER_FPS_DEFAULT,
-        TEST_WIDTH2, TEST_HEIGTH2);
-    VideoConfigParams destParams(VideoCodecType::NO_CODEC, Videoformat::NV21, DCAMERA_PRODUCER_FPS_DEFAULT,
-        TEST_WIDTH2, TEST_HEIGTH2);
-    destParams.SetSystemSwitchFlagAndRotation(true, 90);
-    VideoConfigParams procConfig;
-    rc = testDecodeDataProcess_->InitNode(srcParams, destParams, procConfig);
-    EXPECT_EQ(rc, DCAMERA_OK);
-
-    rc = testDecodeDataProcess_->UpdateSettings(metaData);
-    EXPECT_EQ(rc, DCAMERA_OK);
-
-    int32_t rotate[2] = {90, 0};
-    metaData->addEntry(OHOS_CONTROL_CAMERA_SWITCH_INFOS, rotate, 2);
-    rc = testDecodeDataProcess_->UpdateSettings(metaData);
-    EXPECT_EQ(rc, DCAMERA_OK);
-}
-
-/**
- * @tc.name: decode_data_process_test_release_clears_eis_queue_001
- * @tc.desc: Verify ReleaseProcessNode clears eisInfoQueue_ and frameInfoDeque_ under mtxDequeLock_.
- * @tc.type: FUNC
- * @tc.require: DTS
- */
-HWTEST_F(DecodeDataProcessTest, decode_data_process_test_release_clears_eis_queue_001, TestSize.Level1)
-{
-    DHLOGI("DecodeDataProcessTest decode_data_process_test_release_clears_eis_queue_001");
-    EXPECT_EQ(false, testDecodeDataProcess_ == nullptr);
-
-    VideoConfigParams srcParams(VideoCodecType::CODEC_H264, Videoformat::NV12,
-        DCAMERA_PRODUCER_FPS_DEFAULT, TEST_WIDTH2, TEST_HEIGTH2);
-    VideoConfigParams destParams(VideoCodecType::NO_CODEC, Videoformat::NV21,
-        DCAMERA_PRODUCER_FPS_DEFAULT, TEST_WIDTH2, TEST_HEIGTH2);
-    VideoConfigParams procConfig;
-    int32_t rc = testDecodeDataProcess_->InitNode(srcParams, destParams, procConfig);
-    EXPECT_EQ(rc, DCAMERA_OK);
-
-    EisInfo eisInfo;
-    eisInfo.frameId = 1;
-    eisInfo.frameTimeStamp = 1000;
-    testDecodeDataProcess_->eisInfoQueue_.push(eisInfo);
-    testDecodeDataProcess_->eisInfoQueue_.push(eisInfo);
-
-    DCameraFrameInfo frameInfo;
-    frameInfo.index = 1;
-    testDecodeDataProcess_->frameInfoDeque_.push_back(frameInfo);
-    testDecodeDataProcess_->frameInfoDeque_.push_back(frameInfo);
-
-    EXPECT_EQ(static_cast<size_t>(2), testDecodeDataProcess_->eisInfoQueue_.size());
-    EXPECT_EQ(static_cast<size_t>(2), testDecodeDataProcess_->frameInfoDeque_.size());
-
-    testDecodeDataProcess_->ReleaseProcessNode();
-
-    EXPECT_EQ(true, testDecodeDataProcess_->eisInfoQueue_.empty());
-    EXPECT_EQ(true, testDecodeDataProcess_->frameInfoDeque_.empty());
-}
-
+#ifdef DCAMERA_SUPPORT_FFMPEG
 /**
  * @tc.name: decode_data_process_test_release_video_decoder_001
  * @tc.desc: Verify ReleaseVideoDecoder when videoDecoder_ is nullptr (early return path).
@@ -1573,6 +1179,402 @@ HWTEST_F(DecodeDataProcessTest, decode_data_process_test_copy_decoded_image_nega
     sptr<SurfaceBuffer> surBuf = nullptr;
     testDecodeDataProcess_->CopyDecodedImage(surBuf, -1, TEST_HEIGTH2);
     EXPECT_EQ(nullptr, surBuf);
+}
+#endif
+
+#ifndef DCAMERA_SUPPORT_FFMPEG
+/**
+ * @tc.name: decode_data_process_test_022
+ * @tc.desc: Verify CopyDecodedImage func.
+ * @tc.type: FUNC
+ * @tc.require: Issue Number
+ */
+HWTEST_F(DecodeDataProcessTest, decode_data_process_test_022, TestSize.Level1)
+{
+    DHLOGI("DecodeDataProcessTest decode_data_process_test_022");
+    EXPECT_EQ(false, testDecodeDataProcess_ == nullptr);
+
+    VideoConfigParams srcParams(VideoCodecType::CODEC_H264,
+                                Videoformat::NV12,
+                                DCAMERA_PRODUCER_FPS_DEFAULT,
+                                TEST_WIDTH2,
+                                TEST_HEIGTH2);
+    VideoConfigParams destParams(VideoCodecType::NO_CODEC,
+                                 Videoformat::NV21,
+                                 DCAMERA_PRODUCER_FPS_DEFAULT,
+                                 TEST_WIDTH2,
+                                 TEST_HEIGTH2);
+    VideoConfigParams procConfig;
+    int32_t rc = testDecodeDataProcess_->InitNode(srcParams, destParams, procConfig);
+    EXPECT_EQ(rc, DCAMERA_OK);
+
+    sptr<SurfaceBuffer> surBuf = nullptr;
+    int32_t alignedWidth = TEST_WIDTH;
+    int32_t alignedHeight = TEST_HEIGTH;
+    testDecodeDataProcess_->CopyDecodedImage(surBuf, alignedWidth, alignedHeight);
+    EXPECT_EQ(rc, DCAMERA_OK);
+}
+
+/**
+ * @tc.name: decode_data_process_test_023
+ * @tc.desc: Verify CopyDecodedImage func.
+ * @tc.type: FUNC
+ * @tc.require: Issue Number
+ */
+HWTEST_F(DecodeDataProcessTest, decode_data_process_test_023, TestSize.Level1)
+{
+    DHLOGI("DecodeDataProcessTest decode_data_process_test_023");
+    EXPECT_EQ(false, testDecodeDataProcess_ == nullptr);
+    int dstSizeY = TEST_WIDTH * TEST_HEIGTH;
+    int dstSizeUV = TEST_WIDTH * TEST_HEIGTH / 4;
+    uint8_t* srcY = (uint8_t *)malloc(dstSizeY);
+    int srcStrideY = TEST_WIDTH;
+    uint8_t* srcUV = (uint8_t *)malloc(dstSizeUV);
+    int srcStrideUV = TEST_WIDTH / 2;
+    int srcWidth = TEST_WIDTH;
+    int srcHeight = TEST_HEIGTH;
+    uint8_t* dstY = static_cast<uint8_t*>(aligned_alloc(16, dstSizeY));
+    int dstStrideY = TEST_WIDTH;
+    uint8_t* dstU = static_cast<uint8_t*>(aligned_alloc(16, dstSizeUV));
+    int dstStrideU = TEST_WIDTH;
+    uint8_t* dstV = static_cast<uint8_t*>(aligned_alloc(16, dstSizeUV));
+    int dstStrideV = TEST_WIDTH;
+    int angleDegrees = 0;
+    ImageDataInfo srcInfo = { .width = srcWidth, .height = srcHeight,
+        .dataY = srcY, .strideY = srcStrideY, .dataU = srcUV, .strideU = srcStrideUV };
+    ImageDataInfo dstInfo = { .dataY = dstY, .strideY = dstStrideY, .dataU = dstU, .strideU = dstStrideU,
+        .dataV = dstV, .strideV = dstStrideV };
+    srcInfo.dataY = nullptr;
+    bool ret = testDecodeDataProcess_->UniversalRotateCropAndPadNv12ToI420(srcInfo, dstInfo, angleDegrees);
+    EXPECT_EQ(ret, false);
+    srcInfo.dataY = srcY;
+    srcInfo.width = 0;
+    ret = testDecodeDataProcess_->UniversalRotateCropAndPadNv12ToI420(srcInfo, dstInfo, angleDegrees);
+    EXPECT_EQ(ret, false);
+    srcInfo.width = TEST_WIDTH;
+    ret = testDecodeDataProcess_->UniversalRotateCropAndPadNv12ToI420(srcInfo, dstInfo, angleDegrees);
+    EXPECT_EQ(ret, true);
+    angleDegrees = 90;
+    ret = testDecodeDataProcess_->UniversalRotateCropAndPadNv12ToI420(srcInfo, dstInfo, angleDegrees);
+    EXPECT_EQ(ret, true);
+    free(srcY);
+    free(srcUV);
+    free(dstY);
+    free(dstU);
+    free(dstV);
+}
+
+/**
+ * @tc.name: decode_data_process_test_024
+ * @tc.desc: Verify I420CopyBySystemSwitch func.
+ * @tc.type: FUNC
+ * @tc.require: Issue Number
+ */
+HWTEST_F(DecodeDataProcessTest, decode_data_process_test_024, TestSize.Level1)
+{
+    DHLOGI("DecodeDataProcessTest decode_data_process_test_024");
+    EXPECT_EQ(false, testDecodeDataProcess_ == nullptr);
+    int dstSizeY = TEST_WIDTH * TEST_HEIGTH;
+    int dstSizeUV = TEST_WIDTH * TEST_HEIGTH / 4;
+    uint8_t* rotatedY = (uint8_t *)malloc(dstSizeY);
+    int rotatedStrideY = TEST_WIDTH;
+    uint8_t* rotatedU = (uint8_t *)malloc(dstSizeUV);
+    int rotatedStrideU = TEST_WIDTH / 2;
+    uint8_t* rotatedV = (uint8_t *)malloc(dstSizeUV);
+    int rotatedStrideV = TEST_WIDTH / 2;
+
+    uint8_t* dstY = static_cast<uint8_t*>(aligned_alloc(16, dstSizeY));
+    int dstStrideY = TEST_WIDTH;
+    uint8_t* dstU = static_cast<uint8_t*>(aligned_alloc(16, dstSizeUV));
+    int dstStrideU = TEST_WIDTH / 2;
+    uint8_t* dstV = static_cast<uint8_t*>(aligned_alloc(16, dstSizeUV));
+    int dstStrideV = TEST_WIDTH / 2;
+
+    int srcWidth = TEST_WIDTH;
+    int srcHeight = TEST_HEIGTH;
+    int rotatedWidth = TEST_WIDTH;
+    int rotatedHeight = TEST_HEIGTH;
+    int normalizedAngle = 90;
+    ImageDataInfo rotateInfo = { .width = rotatedWidth, .height = rotatedHeight, .dataY = rotatedY,
+        .strideY = rotatedStrideY, .dataU = rotatedU, .strideU = rotatedStrideU, .dataV = rotatedV,
+        .strideV = rotatedStrideV };
+    ImageDataInfo dstInfo = { .width = TEST_WIDTH, .height = TEST_HEIGTH, .dataY = dstY,
+        .strideY = dstStrideY, .dataU = dstU, .strideU = dstStrideU, .dataV = dstV,
+        .strideV = dstStrideV };
+    bool ret = testDecodeDataProcess_->I420CopyBySystemSwitch(rotateInfo, dstInfo, 0, srcHeight, normalizedAngle);
+    EXPECT_EQ(ret, false);
+    ret = testDecodeDataProcess_->I420CopyBySystemSwitch(rotateInfo, dstInfo, srcWidth, srcHeight, normalizedAngle);
+    EXPECT_EQ(ret, true);
+    normalizedAngle = 0;
+    ret = testDecodeDataProcess_->I420CopyBySystemSwitch(rotateInfo, dstInfo, srcWidth, srcHeight, normalizedAngle);
+    EXPECT_EQ(ret, true);
+    free(rotatedY);
+    free(rotatedU);
+    free(rotatedV);
+    free(dstY);
+    free(dstU);
+    free(dstV);
+}
+
+/**
+ * @tc.name: decode_data_process_test_025
+ * @tc.desc: Verify InitNode func.
+ * @tc.type: FUNC
+ * @tc.require: Issue Number
+ */
+HWTEST_F(DecodeDataProcessTest, decode_data_process_test_025, TestSize.Level1)
+{
+    DHLOGI("DecodeDataProcessTest decode_data_process_test_025");
+    EXPECT_EQ(false, testDecodeDataProcess_ == nullptr);
+
+    VideoConfigParams srcParams(VideoCodecType::CODEC_H264,
+                                Videoformat::NV12,
+                                DCAMERA_PRODUCER_FPS_DEFAULT,
+                                TEST_WIDTH2,
+                                TEST_HEIGTH2);
+    VideoConfigParams destParams(VideoCodecType::NO_CODEC,
+                                 Videoformat::NV21,
+                                 DCAMERA_PRODUCER_FPS_DEFAULT,
+                                 TEST_WIDTH2,
+                                 TEST_HEIGTH2);
+    destParams.SetSystemSwitchFlagAndRotation(true, 90);
+    VideoConfigParams procConfig;
+    int32_t rc = testDecodeDataProcess_->InitNode(srcParams, destParams, procConfig);
+    EXPECT_EQ(rc, DCAMERA_OK);
+    testDecodeDataProcess_->ReleaseProcessNode();
+
+    destParams.SetSystemSwitchFlagAndRotation(true, 0);
+    rc = testDecodeDataProcess_->InitNode(srcParams, destParams, procConfig);
+    EXPECT_EQ(rc, DCAMERA_OK);
+    testDecodeDataProcess_->ReleaseProcessNode();
+
+    destParams.SetSystemSwitchFlagAndRotation(false, 0);
+    rc = testDecodeDataProcess_->InitNode(srcParams, destParams, procConfig);
+    EXPECT_EQ(rc, DCAMERA_OK);
+    testDecodeDataProcess_->ReleaseProcessNode();
+}
+
+/**
+ * @tc.name: decode_data_process_test_026
+ * @tc.desc: Verify ParseAngle func.
+ * @tc.type: FUNC
+ * @tc.require: Issue Number
+ */
+HWTEST_F(DecodeDataProcessTest, decode_data_process_test_026, TestSize.Level1)
+{
+    DHLOGI("DecodeDataProcessTest decode_data_process_test_026");
+    EXPECT_EQ(false, testDecodeDataProcess_ == nullptr);
+
+    OpenSourceLibyuv::RotationMode mode = testDecodeDataProcess_->ParseAngle(0);
+    EXPECT_EQ(mode, OpenSourceLibyuv::RotationMode::kRotate0);
+
+    mode = testDecodeDataProcess_->ParseAngle(90);
+    EXPECT_EQ(mode, OpenSourceLibyuv::RotationMode::kRotate90);
+    
+    mode = testDecodeDataProcess_->ParseAngle(180);
+    EXPECT_EQ(mode, OpenSourceLibyuv::RotationMode::kRotate180);
+
+    mode = testDecodeDataProcess_->ParseAngle(270);
+    EXPECT_EQ(mode, OpenSourceLibyuv::RotationMode::kRotate270);
+
+    mode = testDecodeDataProcess_->ParseAngle(360);
+    EXPECT_EQ(mode, OpenSourceLibyuv::RotationMode::kRotate0);
+
+    mode = testDecodeDataProcess_->ParseAngle(1);
+    EXPECT_EQ(mode, OpenSourceLibyuv::RotationMode::kRotate0);
+}
+
+/**
+ * @tc.name: decode_data_process_test_027
+ * @tc.desc: Verify CheckParameters func.
+ * @tc.type: FUNC
+ * @tc.require: Issue Number
+ */
+HWTEST_F(DecodeDataProcessTest, decode_data_process_test_027, TestSize.Level1)
+{
+    DHLOGI("DecodeDataProcessTest decode_data_process_test_027");
+    EXPECT_EQ(false, testDecodeDataProcess_ == nullptr);
+    uint8_t* bytes = (uint8_t *)malloc(1);
+    ImageDataInfo srcInfo = {0};
+    ImageDataInfo dstInfo = {0};
+
+    srcInfo.dataY = nullptr;
+    EXPECT_FALSE(testDecodeDataProcess_->CheckParameters(srcInfo, dstInfo));
+
+    srcInfo.dataY = bytes;
+    srcInfo.dataU = nullptr;
+    EXPECT_FALSE(testDecodeDataProcess_->CheckParameters(srcInfo, dstInfo));
+
+    srcInfo.dataU = bytes;
+    srcInfo.dataV = nullptr;
+    EXPECT_FALSE(testDecodeDataProcess_->CheckParameters(srcInfo, dstInfo));
+
+    srcInfo.dataV = bytes;
+    dstInfo.dataY = nullptr;
+    EXPECT_FALSE(testDecodeDataProcess_->CheckParameters(srcInfo, dstInfo));
+
+    dstInfo.dataY = bytes;
+    dstInfo.dataU = nullptr;
+    EXPECT_FALSE(testDecodeDataProcess_->CheckParameters(srcInfo, dstInfo));
+
+    dstInfo.dataU = bytes;
+    dstInfo.dataV = nullptr;
+    EXPECT_FALSE(testDecodeDataProcess_->CheckParameters(srcInfo, dstInfo));
+
+    dstInfo.dataV = bytes;
+    srcInfo.width = -1;
+    EXPECT_FALSE(testDecodeDataProcess_->CheckParameters(srcInfo, dstInfo));
+
+    srcInfo.width = 1920;
+    srcInfo.height = -1;
+    EXPECT_FALSE(testDecodeDataProcess_->CheckParameters(srcInfo, dstInfo));
+
+    free(bytes);
+}
+
+/**
+ * @tc.name: decode_data_process_test_028
+ * @tc.desc: Verify decode data process func.
+ * @tc.type: FUNC
+ * @tc.require: Issue Number
+ */
+HWTEST_F(DecodeDataProcessTest, decode_data_process_test_028, TestSize.Level1)
+{
+    DHLOGI("DecodeDataProcessTest decode_data_process_test_028");
+    EXPECT_EQ(false, testDecodeDataProcess_ == nullptr);
+
+    VideoConfigParams srcParams(VideoCodecType::CODEC_H264,
+                                Videoformat::NV12,
+                                DCAMERA_PRODUCER_FPS_DEFAULT,
+                                TEST_WIDTH2,
+                                TEST_HEIGTH2);
+    VideoConfigParams destParams(VideoCodecType::NO_CODEC,
+                                 Videoformat::NV21,
+                                 DCAMERA_PRODUCER_FPS_DEFAULT,
+                                 TEST_WIDTH2,
+                                 TEST_HEIGTH2);
+    VideoConfigParams procConfig;
+    int32_t rc = testDecodeDataProcess_->InitNode(srcParams, destParams, procConfig);
+    EXPECT_EQ(rc, DCAMERA_OK);
+
+    sptr<SurfaceBuffer> surBuf = nullptr;
+    int32_t alignedWidth = TEST_WIDTH;
+    int32_t alignedHeight = TEST_HEIGTH;
+    testDecodeDataProcess_->CopyDecodedImage(surBuf, alignedWidth, alignedHeight);
+    EXPECT_EQ(rc, DCAMERA_OK);
+
+    destParams.SetSystemSwitchFlagAndRotation(true, 90);
+    testDecodeDataProcess_->CopyDecodedImage(surBuf, alignedWidth, alignedHeight);
+    EXPECT_EQ(rc, DCAMERA_OK);
+
+    alignedWidth = -1;
+    testDecodeDataProcess_->CopyDecodedImage(surBuf, alignedWidth, alignedHeight);
+    EXPECT_EQ(rc, DCAMERA_OK);
+
+    destParams.SetSystemSwitchFlagAndRotation(false, 90);
+    testDecodeDataProcess_->CopyDecodedImage(surBuf, alignedWidth, alignedHeight);
+    EXPECT_EQ(rc, DCAMERA_OK);
+}
+
+/**
+ * @tc.name: decode_data_process_test_029
+ * @tc.desc: Verify decode data process func.
+ * @tc.type: FUNC
+ * @tc.require: Issue Number
+ */
+HWTEST_F(DecodeDataProcessTest, decode_data_process_test_029, TestSize.Level1)
+{
+    DHLOGI("DecodeDataProcessTest decode_data_process_test_029");
+    uint8_t* dataY = nullptr;
+    uint8_t* dataU = (uint8_t *)malloc(1);
+    uint8_t* dataV = (uint8_t *)malloc(1);
+    bool rc = testDecodeDataProcess_->FreeYUVBuffer(dataY, dataU, dataU);
+    EXPECT_EQ(rc, true);
+
+    dataY = (uint8_t *)malloc(1);
+    dataU = nullptr;
+    dataV = (uint8_t *)malloc(1);
+    rc = testDecodeDataProcess_->FreeYUVBuffer(dataY, dataU, dataU);
+    EXPECT_EQ(rc, true);
+    dataY = (uint8_t *)malloc(1);
+    dataU = (uint8_t *)malloc(1);;
+    dataV = nullptr;
+    rc = testDecodeDataProcess_->FreeYUVBuffer(dataY, dataU, dataV);
+    EXPECT_EQ(rc, true);
+}
+
+/**
+ * @tc.name: decode_data_process_test_030
+ * @tc.desc: Verify decode UpdateSettings func.
+ * @tc.type: FUNC
+ * @tc.require: Issue Number
+ */
+HWTEST_F(DecodeDataProcessTest, decode_data_process_test_030, TestSize.Level1)
+{
+    DHLOGI("DecodeDataProcessTest decode_data_process_test_030");
+    int32_t rc = testDecodeDataProcess_->UpdateSettings(nullptr);
+    EXPECT_EQ(rc, DCAMERA_BAD_VALUE);
+
+    auto metaData = std::make_shared<OHOS::Camera::CameraMetadata>(100, 200);
+
+    rc = testDecodeDataProcess_->UpdateSettings(metaData);
+    EXPECT_EQ(rc, DCAMERA_OK);
+
+    VideoConfigParams srcParams(VideoCodecType::CODEC_H264, Videoformat::NV12, DCAMERA_PRODUCER_FPS_DEFAULT,
+        TEST_WIDTH2, TEST_HEIGTH2);
+    VideoConfigParams destParams(VideoCodecType::NO_CODEC, Videoformat::NV21, DCAMERA_PRODUCER_FPS_DEFAULT,
+        TEST_WIDTH2, TEST_HEIGTH2);
+    destParams.SetSystemSwitchFlagAndRotation(true, 90);
+    VideoConfigParams procConfig;
+    rc = testDecodeDataProcess_->InitNode(srcParams, destParams, procConfig);
+    EXPECT_EQ(rc, DCAMERA_OK);
+
+    rc = testDecodeDataProcess_->UpdateSettings(metaData);
+    EXPECT_EQ(rc, DCAMERA_OK);
+
+    int32_t rotate[2] = {90, 0};
+    metaData->addEntry(OHOS_CONTROL_CAMERA_SWITCH_INFOS, rotate, 2);
+    rc = testDecodeDataProcess_->UpdateSettings(metaData);
+    EXPECT_EQ(rc, DCAMERA_OK);
+}
+
+/**
+ * @tc.name: decode_data_process_test_release_clears_eis_queue_001
+ * @tc.desc: Verify ReleaseProcessNode clears eisInfoQueue_ and frameInfoDeque_ under mtxDequeLock_.
+ * @tc.type: FUNC
+ * @tc.require: DTS
+ */
+HWTEST_F(DecodeDataProcessTest, decode_data_process_test_release_clears_eis_queue_001, TestSize.Level1)
+{
+    DHLOGI("DecodeDataProcessTest decode_data_process_test_release_clears_eis_queue_001");
+    EXPECT_EQ(false, testDecodeDataProcess_ == nullptr);
+
+    VideoConfigParams srcParams(VideoCodecType::CODEC_H264, Videoformat::NV12,
+        DCAMERA_PRODUCER_FPS_DEFAULT, TEST_WIDTH2, TEST_HEIGTH2);
+    VideoConfigParams destParams(VideoCodecType::NO_CODEC, Videoformat::NV21,
+        DCAMERA_PRODUCER_FPS_DEFAULT, TEST_WIDTH2, TEST_HEIGTH2);
+    VideoConfigParams procConfig;
+    int32_t rc = testDecodeDataProcess_->InitNode(srcParams, destParams, procConfig);
+    EXPECT_EQ(rc, DCAMERA_OK);
+
+    EisInfo eisInfo;
+    eisInfo.frameId = 1;
+    eisInfo.frameTimeStamp = 1000;
+    testDecodeDataProcess_->eisInfoQueue_.push(eisInfo);
+    testDecodeDataProcess_->eisInfoQueue_.push(eisInfo);
+
+    DCameraFrameInfo frameInfo;
+    frameInfo.index = 1;
+    testDecodeDataProcess_->frameInfoDeque_.push_back(frameInfo);
+    testDecodeDataProcess_->frameInfoDeque_.push_back(frameInfo);
+
+    EXPECT_EQ(static_cast<size_t>(2), testDecodeDataProcess_->eisInfoQueue_.size());
+    EXPECT_EQ(static_cast<size_t>(2), testDecodeDataProcess_->frameInfoDeque_.size());
+
+    testDecodeDataProcess_->ReleaseProcessNode();
+
+    EXPECT_EQ(true, testDecodeDataProcess_->eisInfoQueue_.empty());
+    EXPECT_EQ(true, testDecodeDataProcess_->frameInfoDeque_.empty());
 }
 #endif
 } // namespace DistributedHardware
