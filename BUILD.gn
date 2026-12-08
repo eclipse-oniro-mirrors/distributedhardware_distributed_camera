@@ -1,0 +1,55 @@
+# Copyright (c) 2026 Huawei Device Co., Ltd.
+# Licensed under the Apache License, Version 2.0 (the "License");
+# you may not use this file except in compliance with the License.
+# You may obtain a copy of the License at
+#
+#     http://www.apache.org/licenses/LICENSE-2.0
+#
+# Unless required by applicable law or agreed to in writing, software
+# distributed under the License is distributed on an "AS IS" BASIS,
+# WITHOUT WARRANTIES OR CONDITIONS OF ANY KIND, either express or implied.
+# See the License for the specific language governing permissions and
+# limitations under the License.
+
+# Component root entry: routes to lite/ subtree or standard targets.
+
+if (defined(ohos_lite)) {
+  import("//build/lite/config/component/lite_component.gni")
+
+  if (ohos_kernel_type == "linux") {
+    lite_component("dcamera") {
+      features = [
+        "//foundation/distributedhardware/distributed_camera/lite/common:distributed_camera_utils",
+        "//foundation/distributedhardware/distributed_camera/lite/services/channel:distributed_camera_channel",
+        "//foundation/distributedhardware/distributed_camera/lite/services/cameraservice/cameraoperator/client:distributed_camera_client",
+        "//foundation/distributedhardware/distributed_camera/lite/services/cameraservice/cameraoperator/handler:distributed_camera_handler",
+        "//foundation/distributedhardware/distributed_camera/lite/services/cameraservice/sinkservice:distributed_camera_sink",
+        "//foundation/distributedhardware/distributed_camera/lite/interfaces/inner_kits/native_cpp/camera_sink:distributed_camera_sink_sdk",
+      ]
+    }
+  } else {
+    lite_component("dcamera") {
+      features = [
+        "//foundation/distributedhardware/distributed_camera/lite/common:distributed_camera_utils",
+        "//foundation/distributedhardware/distributed_camera/lite/services/channel:distributed_camera_channel",
+        "//foundation/distributedhardware/distributed_camera/lite/services/cameraservice/sinkservice:distributed_camera_sink",
+      ]
+    }
+  }
+} else {
+  group("dcamera") {
+    deps = [
+      "common:distributed_camera_utils",
+      "interfaces/inner_kits/native_cpp/camera_sink:distributed_camera_sink_sdk",
+      "interfaces/inner_kits/native_cpp/camera_source:distributed_camera_source_sdk",
+      "services/cameraservice/cameraoperator/client:distributed_camera_client",
+      "services/cameraservice/cameraoperator/handler:distributed_camera_handler",
+      "services/cameraservice/sinkservice:distributed_camera_sink",
+      "services/cameraservice/sourceservice:distributed_camera_source",
+      "services/channel:distributed_camera_channel",
+      "services/data_process:distributed_camera_data_process",
+      "sa_profile:dcamera_sa_profile",
+      "sa_profile:dcamera.cfg",
+    ]
+  }
+}

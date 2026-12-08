@@ -68,6 +68,8 @@ private:
         const std::list<CameraPicSize> &sizes);
     int32_t CreateDHItem(const std::string &cameraId,
         const OHOS::Media::CameraAbility *ability, const OHOS::Media::CameraInfo *cameraInfo, DHItem &item);
+    bool EnsureCameraManager();
+    std::vector<DHItem> BuildDHItems();
 
     /* borrowed: CameraManager is a process singleton owned by camera_lite */
     OHOS::Media::CameraManager *cameraManager_ = nullptr;

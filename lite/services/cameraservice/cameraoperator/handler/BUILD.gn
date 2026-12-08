@@ -27,6 +27,8 @@ shared_library("distributed_camera_handler") {
     "$_dc_lite/common/include/constants",
     "$_dc_lite/common/include/utils",
     "//foundation/multimedia/camera_lite/frameworks",
+    "//foundation/systemabilitymgr/samgr_lite/interfaces/kits/samgr",
+    "//commonlibrary/utils_lite/include",
     "//foundation/multimedia/camera_lite/interfaces/kits",
     "//foundation/multimedia/media_utils_lite/interfaces/kits",
     "//foundation/graphic/surface_lite/interfaces/kits",
