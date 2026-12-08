@@ -44,6 +44,8 @@
 #include "distributed_camera_constants.h"
 #include "distributed_camera_errno.h"
 #include "distributed_hardware_log.h"
+#include "samgr_lite.h"
+#include <unistd.h>
 
 namespace OHOS {
 namespace DistributedHardware {
@@ -69,19 +71,13 @@ DCameraHandler::~DCameraHandler()
 int32_t DCameraHandler::Initialize()
 {
     DHLOGI("lite handler initialize start");
-    /* Route E (D-ARCH-E): warm up the camera_lite binder client singleton.
-     * CameraManager::GetInstance() performs SAMGR "CameraServer" discovery +
-     * id/ability/info IPC round trips once. media_server unreachable at boot
-     * -> empty cache -> Query()/GetCameras() report 0 cameras and the fwk
-     * EX2 degradation path applies (same graceful shape as the pre-route-E
-     * non-owner skip; the daemon never fails to start because of it). */
-    cameraManager_ = OHOS::Media::CameraManager::GetInstance();
-    if (cameraManager_ == nullptr) {
-        DHLOGE("cameraManager getInstance failed");
-        return DCAMERA_INIT_ERR;
-    }
-    std::list<std::string> cameraIds = cameraManager_->GetCameraIds();
-    DHLOGI("lite handler initialize success, %{public}zu cameras visible", cameraIds.size());
+    /* CameraManager::GetInstance() is deferred to GetCameras()/Query(): at boot
+     * time CameraServer (media_server) has not registered its SA yet, so
+     * SAMGR_GetDefaultFeatureApi("CameraServer") returns nullptr and
+     * CameraClient::proxy_ stays nullptr forever (single-instance).
+     * GetCameras()/Query() are called after L2 online event (InitSink), at
+     * which point CameraServer is ready. */
+    DHLOGI("lite handler initialize success (CameraManager deferred to GetCameras/Query)");
     return DCAMERA_OK;
 }
 
@@ -91,7 +87,31 @@ std::vector<DHItem> DCameraHandler::QueryMeta()
     return Query();
 }
 
-std::vector<DHItem> DCameraHandler::Query()
+bool DCameraHandler::EnsureCameraManager()
+{
+    if (cameraManager_ != nullptr) {
+        return true;
+    }
+    constexpr int32_t MAX_RETRY = 30;
+    constexpr uint32_t RETRY_US = 200 * 1000;
+    for (int32_t retry = 0; retry < MAX_RETRY; retry++) {
+        IUnknown *iUnknown = SAMGR_GetInstance()->GetDefaultFeatureApi("CameraServer");
+        if (iUnknown != nullptr) {
+            DHLOGI("CameraServer ready after %{public}d retries", retry);
+            break;
+        }
+        if (retry == 0) { DHLOGI("CameraServer not ready, polling..."); }
+        usleep(RETRY_US);
+    }
+    cameraManager_ = OHOS::Media::CameraManager::GetInstance();
+    if (cameraManager_ == nullptr) {
+        DHLOGE("cameraManager getInstance failed");
+        return false;
+    }
+    return true;
+}
+
+std::vector<DHItem> DCameraHandler::BuildDHItems()
 {
     std::vector<DHItem> itemList;
     CHECK_AND_RETURN_RET_LOG(cameraManager_ == nullptr, itemList, "cameraManager is null.");
@@ -102,34 +122,38 @@ std::vector<DHItem> DCameraHandler::Query()
         DHLOGE("lite handler no camera device");
         return itemList;
     }
-
     for (auto &cameraId : cameraIds) {
         DHLOGI("lite handler process camera id: %{public}s", GetAnonyString(cameraId).c_str());
-
         const OHOS::Media::CameraAbility *ability = cameraManager_->GetCameraAbility(cameraId);
         if (ability == nullptr) {
             DHLOGE("lite handler get camera ability failed, id: %{public}s", GetAnonyString(cameraId).c_str());
             continue;
         }
-
         const OHOS::Media::CameraInfo *cameraInfo = cameraManager_->GetCameraInfo(cameraId);
         if (cameraInfo == nullptr) {
             DHLOGE("lite handler get camera info failed, id: %{public}s", GetAnonyString(cameraId).c_str());
             continue;
         }
-
         int32_t cameraType = cameraInfo->GetCameraType();
         if (cameraType != OHOS::Media::WIDE_ANGLE) {
             DHLOGI("lite handler skip camera id: %{public}s, type: %{public}d",
                 GetAnonyString(cameraId).c_str(), cameraType);
             continue;
         }
-
         DHItem item;
         if (CreateDHItem(cameraId, ability, cameraInfo, item) == DCAMERA_OK) {
             itemList.emplace_back(item);
         }
     }
+    return itemList;
+}
+
+std::vector<DHItem> DCameraHandler::Query()
+{
+    if (!EnsureCameraManager()) {
+        return {};
+    }
+    std::vector<DHItem> itemList = BuildDHItems();
     DHLOGI("lite handler success, get %{public}zu items", itemList.size());
     return itemList;
 }
@@ -164,7 +188,26 @@ void DCameraHandler::UnRegisterPluginListener()
 std::vector<std::string> DCameraHandler::GetCameras()
 {
     std::vector<std::string> cameras;
-    CHECK_AND_RETURN_RET_LOG(cameraManager_ == nullptr, cameras, "cameraManager is null.");
+    if (cameraManager_ == nullptr) {
+        /* Wait for CameraServer SA before constructing CameraManager singleton.
+         * Called after L2 online (InitSink), CameraServer should be ready. */
+        constexpr int32_t MAX_RETRY = 30;
+        constexpr uint32_t RETRY_US = 200 * 1000;
+        for (int32_t retry = 0; retry < MAX_RETRY; retry++) {
+            IUnknown *iUnknown = SAMGR_GetInstance()->GetDefaultFeatureApi("CameraServer");
+            if (iUnknown != nullptr) {
+                DHLOGI("CameraServer ready after %{public}d retries", retry);
+                break;
+            }
+            if (retry == 0) { DHLOGI("CameraServer not ready, polling..."); }
+            usleep(RETRY_US);
+        }
+        cameraManager_ = OHOS::Media::CameraManager::GetInstance();
+        if (cameraManager_ == nullptr) {
+            DHLOGE("cameraManager getInstance failed");
+            return cameras;
+        }
+    }
 
     std::list<std::string> cameraIds = cameraManager_->GetCameraIds();
     DHLOGI("lite handler GetCameras get %{public}zu cameras", cameraIds.size());
