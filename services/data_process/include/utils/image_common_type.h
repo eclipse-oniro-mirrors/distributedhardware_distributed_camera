@@ -75,6 +75,10 @@ public:
     bool GetIsSystemSwitch() const;
     int32_t GetRotation() const;
     bool GetEis() const;
+    void SetImageOffsetCrop(int32_t offsetX, int32_t offsetY);
+    bool HasImageOffsetCrop() const;
+    int32_t GetCropOffsetX() const;
+    int32_t GetCropOffsetY() const;
 
 private:
     VideoCodecType videoCodec_;
@@ -85,6 +89,9 @@ private:
     bool isSystemSwitch_ = false;
     int32_t rotation_ = 0;
     bool eis_ = false;
+    int32_t cropOffsetX_ = 0;
+    int32_t cropOffsetY_ = 0;
+    bool hasOffsetCrop_ = false;
 };
 
 struct ImageUnitInfo {

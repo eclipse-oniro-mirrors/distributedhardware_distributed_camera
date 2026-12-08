@@ -266,6 +266,12 @@ void DCameraStreamDataProcess::CreatePipeline()
         int32_t rotation = DCameraSystemSwitchInfo::GetInstance().GetSystemSwitchRotation(devId_);
         dstParams.SetSystemSwitchFlagAndRotation(isSystemSwitch, rotation);
     }
+    DCameraImageOffsetCropItem cropItem;
+    if (DCameraImageOffsetCropInfo::GetInstance().GetImageOffsetCrop(devId_, cropItem)) {
+        DHLOGI("CreatePipeline inject imageOffsetCrop devId %{public}s offsetX %{public}d offsetY %{public}d",
+            GetAnonyString(devId_).c_str(), cropItem.GetOffsetX(), cropItem.GetOffsetY());
+        dstParams.SetImageOffsetCrop(cropItem.GetOffsetX(), cropItem.GetOffsetY());
+    }
     int32_t ret = pipeline_->CreateDataProcessPipeline(PipelineType::VIDEO, srcParams, dstParams, listener_);
     if (ret != DCAMERA_OK) {
         DHLOGE("DCameraStreamDataProcess CreateDataProcessPipeline type: %{public}d failed, ret: %{public}d",

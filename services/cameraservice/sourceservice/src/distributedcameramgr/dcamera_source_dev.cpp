@@ -15,6 +15,12 @@
 
 #include "dcamera_source_dev.h"
 
+#include <cmath>
+#include <cstdlib>
+#include <limits>
+#include <utility>
+#include <vector>
+
 #include "anonymous_string.h"
 #include "cJSON.h"
 #include "dcamera_hisysevent_adapter.h"
@@ -36,6 +42,95 @@
 
 namespace OHOS {
 namespace DistributedHardware {
+namespace {
+bool GetJsonIntValue(const cJSON* field, double& intValue)
+{
+    if (!cJSON_IsNumber(field)) {
+        return false;
+    }
+    double doubleValue = field->valuedouble;
+    if (!std::isfinite(doubleValue) || doubleValue != std::floor(doubleValue)) {
+        return false;
+    }
+    intValue = doubleValue;
+    return true;
+}
+
+int32_t ParseOffsetField(const cJSON* object, const char* keyName, const std::string& devId)
+{
+    cJSON* field = cJSON_GetObjectItemCaseSensitive(object, keyName);
+    if (field == nullptr) {
+        DHLOGI("ParseImageOffsetCrop field %{public}s missing, use default, devId: %{public}s",
+            keyName, GetAnonyString(devId).c_str());
+        return OFFSET_PERCENT_DEFAULT;
+    }
+    double doubleValue = 0;
+    if (!GetJsonIntValue(field, doubleValue)) {
+        DHLOGE("ParseImageOffsetCrop field %{public}s type invalid, use default, devId: %{public}s",
+            keyName, GetAnonyString(devId).c_str());
+        return OFFSET_PERCENT_DEFAULT;
+    }
+    if (doubleValue < static_cast<double>(IMAGE_OFFSET_PERCENT_MIN)) {
+        DHLOGI("ParseImageOffsetCrop field %{public}s value %{public}f clamp to %{public}d, devId: %{public}s",
+            keyName, doubleValue, IMAGE_OFFSET_PERCENT_MIN, GetAnonyString(devId).c_str());
+        return IMAGE_OFFSET_PERCENT_MIN;
+    }
+    if (doubleValue > static_cast<double>(IMAGE_OFFSET_PERCENT_MAX)) {
+        DHLOGI("ParseImageOffsetCrop field %{public}s value %{public}f clamp to %{public}d, devId: %{public}s",
+            keyName, doubleValue, IMAGE_OFFSET_PERCENT_MAX, GetAnonyString(devId).c_str());
+        return IMAGE_OFFSET_PERCENT_MAX;
+    }
+    return static_cast<int32_t>(doubleValue);
+}
+
+// C-001 v2.0: cropWidthRatio/cropHeightRatio are deprecated, silently ignored at parse layer.
+// Local literals keep this file independent from the constants removed by the common/ rework.
+constexpr const char *DEPRECATED_KEY_CROP_WIDTH_RATIO = "cropWidthRatio";
+constexpr const char *DEPRECATED_KEY_CROP_HEIGHT_RATIO = "cropHeightRatio";
+constexpr int32_t RESOLUTION_DECIMAL_BASE = 10;
+constexpr int32_t EXPAND_OFFSET_FACTOR = 2;
+constexpr int32_t PERCENT_FULL = 100;
+
+// Parses one sink attrs resolution entry "W*H" (contract C-001 Sec.2 symbol L), strtol based,
+// returns false on any malformed content so the caller can skip the entry.
+bool ParseResolutionPair(const std::string& text, int32_t& width, int32_t& height)
+{
+    size_t starPos = text.find('*');
+    if (starPos == std::string::npos) {
+        return false;
+    }
+    std::string widthText = text.substr(0, starPos);
+    std::string heightText = text.substr(starPos + 1);
+    char* endPtr = nullptr;
+    long widthValue = std::strtol(widthText.c_str(), &endPtr, RESOLUTION_DECIMAL_BASE);
+    if (endPtr == widthText.c_str() || *endPtr != '\0' || widthValue <= 0 ||
+        widthValue > std::numeric_limits<int32_t>::max()) {
+        return false;
+    }
+    long heightValue = std::strtol(heightText.c_str(), &endPtr, RESOLUTION_DECIMAL_BASE);
+    if (endPtr == heightText.c_str() || *endPtr != '\0' || heightValue <= 0 ||
+        heightValue > std::numeric_limits<int32_t>::max()) {
+        return false;
+    }
+    width = static_cast<int32_t>(widthValue);
+    height = static_cast<int32_t>(heightValue);
+    return true;
+}
+
+// Contract C-001 Sec.2 step 1: ideal = target + (2*|offset|*target)/100, integer math
+// (multiply before divide, truncation), then round up to even ((v+1) & ~1 when odd).
+int32_t CalcIdealExpandedSize(int32_t targetSize, int32_t offsetPercent)
+{
+    int64_t offsetAbs = offsetPercent < 0 ? -static_cast<int64_t>(offsetPercent) : offsetPercent;
+    int64_t idealSize = static_cast<int64_t>(targetSize) +
+        (EXPAND_OFFSET_FACTOR * offsetAbs * targetSize) / PERCENT_FULL;
+    if ((idealSize & 1) != 0) {
+        idealSize = (idealSize + 1) & ~static_cast<int64_t>(1);
+    }
+    return static_cast<int32_t>(idealSize);
+}
+} // namespace
+
 DCameraSourceDev::DCameraSourceDev(std::string devId, std::string dhId,
     std::shared_ptr<ICameraStateListener>& stateLisener) : devId_(devId), dhId_(dhId), stateListener_(stateLisener)
 {
@@ -120,6 +215,7 @@ int32_t DCameraSourceDev::RegisterDistributedHardware(const std::string& devId, 
     }
     DCameraSrcImuSensor::GetInstance().SetSrcEis(eis_);
     DHLOGI("EIS ability value, eis_ is = %{public}d", eis_);
+    ParseSinkResolutions(devId, param.sinkAttrs);
     cJSON_Delete(root);
 
     std::shared_ptr<DCameraRegistParam> regParam = std::make_shared<DCameraRegistParam>(devId, dhId, reqId,
@@ -165,10 +261,214 @@ int32_t DCameraSourceDev::ConfigDistributedHardware(const std::string& devId, co
                 DHLOGI("[MultiUserEnable] ConfigDistributedHardware enableFirstTokenId=%{public}s",
                     GetAnonyString(std::to_string(enableFirstTokenId_)).c_str());
             }
+            ParseImageOffsetCrop(devId_, root);
             cJSON_Delete(root);
+        } else {
+            DHLOGE("DCameraSourceDev ConfigDistributedHardware parse json failed, devId: %{public}s",
+                GetAnonyString(devId_).c_str());
         }
     }
     return DCAMERA_OK;
+}
+
+void DCameraSourceDev::ParseImageOffsetCrop(const std::string& devId, cJSON* root)
+{
+    if (root == nullptr) {
+        return;
+    }
+    cJSON* item = cJSON_GetObjectItemCaseSensitive(root, KEY_IMAGE_OFFSET_CROP);
+    if (item == nullptr) {
+        DHLOGD("ParseImageOffsetCrop field %{public}s absent, feature disabled, devId: %{public}s",
+            KEY_IMAGE_OFFSET_CROP, GetAnonyString(devId).c_str());
+        return;
+    }
+    if (!cJSON_IsObject(item)) {
+        DHLOGE("ParseImageOffsetCrop field %{public}s is not object, ignore all, devId: %{public}s",
+            KEY_IMAGE_OFFSET_CROP, GetAnonyString(devId).c_str());
+        return;
+    }
+    if (cJSON_HasObjectItem(item, DEPRECATED_KEY_CROP_WIDTH_RATIO) ||
+        cJSON_HasObjectItem(item, DEPRECATED_KEY_CROP_HEIGHT_RATIO)) {
+        DHLOGI("ParseImageOffsetCrop deprecated ratio fields detected and ignored (C-001 v2.0), devId: %{public}s",
+            GetAnonyString(devId).c_str());
+    }
+    int32_t offsetX = ParseOffsetField(item, KEY_OFFSET_X, devId);
+    int32_t offsetY = ParseOffsetField(item, KEY_OFFSET_Y, devId);
+    (void)DCameraImageOffsetCropInfo::GetInstance().SetImageOffsetCrop(devId, offsetX, offsetY);
+    DHLOGI("ParseImageOffsetCrop done devId: %{public}s offsetX: %{public}d offsetY: %{public}d",
+        GetAnonyString(devId).c_str(), offsetX, offsetY);
+}
+
+void DCameraSourceDev::ParseSinkResolutions(const std::string& devId, const std::string& sinkAttrs)
+{
+    cJSON* root = cJSON_Parse(sinkAttrs.c_str());
+    if (root == nullptr) {
+        DHLOGW("ParseSinkResolutions sinkAttrs is not json, capability list not cached (expansion degrades to c), "
+            "devId: %{public}s", GetAnonyString(devId).c_str());
+        (void)DCameraSinkResolutionInfo::GetInstance().ClearResolutionList(devId);
+        return;
+    }
+    std::set<std::pair<int32_t, int32_t>> mergedSet;
+    cJSON* preview = cJSON_GetObjectItemCaseSensitive(root, CAMERA_FORMAT_PREVIEW.c_str());
+    cJSON* resolution = nullptr;
+    if (preview != nullptr && cJSON_IsObject(preview)) {
+        resolution = cJSON_GetObjectItemCaseSensitive(preview, CAMERA_RESOLUTION_KEY.c_str());
+    }
+    if (resolution != nullptr && cJSON_IsObject(resolution)) {
+        CollectFormatResolutions(resolution, mergedSet, devId);
+    }
+    cJSON_Delete(root);
+    if (mergedSet.empty()) {
+        DHLOGW("ParseSinkResolutions no valid resolution cached (expansion degrades to c), devId: %{public}s",
+            GetAnonyString(devId).c_str());
+        (void)DCameraSinkResolutionInfo::GetInstance().ClearResolutionList(devId);
+        return;
+    }
+    std::vector<std::pair<int32_t, int32_t>> resolutionList(mergedSet.begin(), mergedSet.end());
+    (void)DCameraSinkResolutionInfo::GetInstance().SetResolutionList(devId, resolutionList);
+    DHLOGI("ParseSinkResolutions cached %{public}zu resolutions, devId: %{public}s", resolutionList.size(),
+        GetAnonyString(devId).c_str());
+}
+
+// Walks the per-format arrays under the attrs Resolution object (contract C-001 Sec.2 symbol L).
+// Traversal is split across helpers so ParseSinkResolutions keeps nesting depth within 4.
+void DCameraSourceDev::CollectFormatResolutions(cJSON* resolution,
+    std::set<std::pair<int32_t, int32_t>>& mergedSet, const std::string& devId)
+{
+    for (cJSON* formatItem = resolution->child; formatItem != nullptr; formatItem = formatItem->next) {
+        if (!cJSON_IsArray(formatItem)) {
+            DHLOGW("ParseSinkResolutions format entry is not array, skip, devId: %{public}s",
+                GetAnonyString(devId).c_str());
+            continue;
+        }
+        CollectResolutionEntries(formatItem, mergedSet, devId);
+    }
+}
+
+// Parses every "W*H" string entry of one format array into mergedSet, skipping malformed ones.
+void DCameraSourceDev::CollectResolutionEntries(cJSON* formatItem,
+    std::set<std::pair<int32_t, int32_t>>& mergedSet, const std::string& devId)
+{
+    for (cJSON* entry = formatItem->child; entry != nullptr; entry = entry->next) {
+        int32_t width = 0;
+        int32_t height = 0;
+        if (!cJSON_IsString(entry) || entry->valuestring == nullptr ||
+            !ParseResolutionPair(entry->valuestring, width, height)) {
+            DHLOGW("ParseSinkResolutions invalid resolution entry skipped, devId: %{public}s",
+                GetAnonyString(devId).c_str());
+            continue;
+        }
+        mergedSet.insert(std::make_pair(width, height));
+    }
+}
+
+void DCameraSourceDev::ExpandCaptureResolution(const std::shared_ptr<DCCaptureInfo>& captureInfo)
+{
+    // Contract C-001 v2.0 Sec.2 step 1-2 / Sec.4 T8: one-shot expansion decision, frozen at StartCapture
+    // time (D-13). Rewriting the DCCaptureInfo element before the input_/controller_ fork takes
+    // effect on both the data plane (input->srcConfig) and the control plane (controller->sink).
+    if (captureInfo == nullptr) {
+        return;
+    }
+    if (!DCameraSystemSwitchInfo::GetInstance().GetSystemSwitchFlag(devId_)) {
+        DHLOGD("ExpandCaptureResolution systemSwitch off, keep request, devId: %{public}s",
+            GetAnonyString(devId_).c_str());
+        return;
+    }
+    DCameraImageOffsetCropItem cropItem;
+    if (!DCameraImageOffsetCropInfo::GetInstance().GetImageOffsetCrop(devId_, cropItem)) {
+        DHLOGD("ExpandCaptureResolution no offset crop params, keep request, devId: %{public}s",
+            GetAnonyString(devId_).c_str());
+        return;
+    }
+    ExpansionDecision decision;
+    decision.targetWidth = captureInfo->width_;
+    decision.targetHeight = captureInfo->height_;
+    decision.offsetX = cropItem.GetOffsetX();
+    decision.offsetY = cropItem.GetOffsetY();
+    std::vector<std::pair<int32_t, int32_t>> resolutionList;
+    if (!DCameraSinkResolutionInfo::GetInstance().GetResolutionList(devId_, resolutionList) ||
+        resolutionList.empty()) {
+        DHLOGW("ExpandCaptureResolution degrade c: resolution list missing, keep request %{public}dx%{public}d, "
+            "devId: %{public}s", decision.targetWidth, decision.targetHeight, GetAnonyString(devId_).c_str());
+        return;
+    }
+    decision.idealWidth = CalcIdealExpandedSize(decision.targetWidth, decision.offsetX);
+    decision.idealHeight = CalcIdealExpandedSize(decision.targetHeight, decision.offsetY);
+    SelectExpansionPair(resolutionList, decision);
+    ApplyExpansionDecision(captureInfo, decision);
+}
+
+// Contract C-001 Sec.2 step 2: a) minimal-area pair satisfying the ideal expansion, else
+// b) maximal-area pair still satisfying the APP target (offset discounted by data-plane clamp).
+// found stays false when neither exists (degrade c, decided by the caller's apply stage).
+void DCameraSourceDev::SelectExpansionPair(const std::vector<std::pair<int32_t, int32_t>>& resolutionList,
+    ExpansionDecision& decision)
+{
+    int64_t selectedArea = 0;
+    // a) minimal-area pair satisfying the ideal expansion
+    for (const auto& resolution : resolutionList) {
+        int64_t area = static_cast<int64_t>(resolution.first) * resolution.second;
+        if (resolution.first >= decision.idealWidth && resolution.second >= decision.idealHeight &&
+            (!decision.found || area < selectedArea)) {
+            decision.found = true;
+            decision.isLevelA = true;
+            decision.selectedWidth = resolution.first;
+            decision.selectedHeight = resolution.second;
+            selectedArea = area;
+        }
+    }
+    if (decision.found) {
+        return;
+    }
+    // b) no ideal pair: maximal-area pair still satisfying the APP target. Selecting the target
+    //    itself means zero expansion margin (S-4).
+    for (const auto& resolution : resolutionList) {
+        int64_t area = static_cast<int64_t>(resolution.first) * resolution.second;
+        if (resolution.first >= decision.targetWidth && resolution.second >= decision.targetHeight &&
+            area > selectedArea) {
+            decision.found = true;
+            decision.selectedWidth = resolution.first;
+            decision.selectedHeight = resolution.second;
+            selectedArea = area;
+        }
+    }
+}
+
+// Rewrite and log stage: applies the selection outcome to the request, keeping the frozen
+// log semantics (one INFO per decision, WARN on every degradation branch, C-001 Sec.2).
+void DCameraSourceDev::ApplyExpansionDecision(const std::shared_ptr<DCCaptureInfo>& captureInfo,
+    const ExpansionDecision& decision)
+{
+    if (!decision.found) {
+        // c) not even the target is satisfiable: params take no effect, request stays as-is
+        DHLOGW("ExpandCaptureResolution degrade c: no pair satisfies target %{public}dx%{public}d, keep request, "
+            "devId: %{public}s", decision.targetWidth, decision.targetHeight, GetAnonyString(devId_).c_str());
+        return;
+    }
+    if (decision.isLevelA) {
+        captureInfo->width_ = decision.selectedWidth;
+        captureInfo->height_ = decision.selectedHeight;
+        DHLOGI("ExpandCaptureResolution level a: devId %{public}s request %{public}dx%{public}d offset "
+            "(%{public}d,%{public}d) ideal %{public}dx%{public}d rewritten to %{public}dx%{public}d",
+            GetAnonyString(devId_).c_str(), decision.targetWidth, decision.targetHeight, decision.offsetX,
+            decision.offsetY, decision.idealWidth, decision.idealHeight, decision.selectedWidth,
+            decision.selectedHeight);
+        return;
+    }
+    if (decision.selectedWidth == decision.targetWidth && decision.selectedHeight == decision.targetHeight) {
+        DHLOGW("ExpandCaptureResolution degrade b to target itself: no expansion margin, offset discounted to 0, "
+            "keep request %{public}dx%{public}d, devId: %{public}s", decision.targetWidth, decision.targetHeight,
+            GetAnonyString(devId_).c_str());
+        return;
+    }
+    captureInfo->width_ = decision.selectedWidth;
+    captureInfo->height_ = decision.selectedHeight;
+    DHLOGI("ExpandCaptureResolution level b: devId %{public}s request %{public}dx%{public}d offset "
+        "(%{public}d,%{public}d) ideal %{public}dx%{public}d unsatisfiable, rewritten to maximal pair "
+        "%{public}dx%{public}d, offset will be discounted", GetAnonyString(devId_).c_str(), decision.targetWidth,
+        decision.targetHeight, decision.offsetX, decision.offsetY, decision.idealWidth, decision.idealHeight,
+        decision.selectedWidth, decision.selectedHeight);
 }
 
 int32_t DCameraSourceDev::DCameraNotify(std::string& eventStr)
@@ -483,6 +783,9 @@ int32_t DCameraSourceDev::UnRegister(std::shared_ptr<DCameraRegistParam>& param)
         GetAnonyString(dhId_).c_str());
     ReportRegisterCameraEvent(UNREGIST_CAMERA_EVENT, GetAnonyString(devId_), GetAnonyString(dhId_),
         version_, "execute unregister event.");
+    DCameraImageOffsetCropInfo::GetInstance().ClearImageOffsetCrop(devId_);
+    DCameraSinkResolutionInfo::GetInstance().ClearResolutionList(devId_);
+    DHLOGI("DCameraSourceDev UnRegister clear image offset crop devId %{public}s", GetAnonyString(devId_).c_str());
     int32_t ret = controller_->UnInit();
     if (ret != DCAMERA_OK) {
         DHLOGE("DCameraSourceDev Execute UnRegister controller uninit failed, ret: %{public}d, devId: %{public}s "
@@ -678,6 +981,7 @@ int32_t DCameraSourceDev::StartCapture(std::vector<std::shared_ptr<DCCaptureInfo
     HitraceAndHisyseventImpl(captureInfos);
     DHLOGI("DCameraSourceDev Execute StartCapture devId %{public}s dhId %{public}s", GetAnonyString(devId_).c_str(),
         GetAnonyString(dhId_).c_str());
+    ExpandContinuousCaptureResolutions(captureInfos);
     int32_t ret = input_->StartCapture(captureInfos);
     if (ret != DCAMERA_OK) {
         DHLOGE("DCameraSourceDev input StartCapture failed ret: %{public}d, devId: %{public}s, dhId: %{public}s", ret,
@@ -723,6 +1027,18 @@ int32_t DCameraSourceDev::StartCapture(std::vector<std::shared_ptr<DCCaptureInfo
         DcameraFinishAsyncTrace(DCAMERA_SNAPSHOT_FIRST_FRAME, DCAMERA_SNAPSHOT_FIRST_FRAME_TASKID);
     }
     return ret;
+}
+
+// C-001 v2.0 expansion funnel (D-8): rewrite CONTINUOUS_FRAME requests before the input_/
+// controller_ fork so one rewrite takes effect on both the data plane and the control plane.
+// Called from StartCapture ahead of the input_->StartCapture fork, timing frozen at that point (D-13).
+void DCameraSourceDev::ExpandContinuousCaptureResolutions(std::vector<std::shared_ptr<DCCaptureInfo>>& captureInfos)
+{
+    for (auto& captureInfo : captureInfos) {
+        if (captureInfo != nullptr && captureInfo->type_ == CONTINUOUS_FRAME) {
+            ExpandCaptureResolution(captureInfo);
+        }
+    }
 }
 
 void DCameraSourceDev::HitraceAndHisyseventImpl(std::vector<std::shared_ptr<DCCaptureInfo>>& captureInfos)

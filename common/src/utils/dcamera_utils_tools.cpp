@@ -462,6 +462,74 @@ int32_t DCameraSystemSwitchInfo::GetSystemSwitchRotation(std::string devId)
     return map_[devId].GetRotate();
 }
 
+DCameraImageOffsetCropItem::DCameraImageOffsetCropItem(int32_t offsetX, int32_t offsetY)
+    : offsetX_(offsetX), offsetY_(offsetY) {}
+
+int32_t DCameraImageOffsetCropItem::GetOffsetX() const
+{
+    return offsetX_;
+}
+
+int32_t DCameraImageOffsetCropItem::GetOffsetY() const
+{
+    return offsetY_;
+}
+
+FWK_IMPLEMENT_SINGLE_INSTANCE(DCameraImageOffsetCropInfo);
+int32_t DCameraImageOffsetCropInfo::SetImageOffsetCrop(const std::string &devId, int32_t offsetX, int32_t offsetY)
+{
+    std::lock_guard<std::mutex> lock(mtxLock_);
+    DCameraImageOffsetCropItem item(offsetX, offsetY);
+    map_[devId] = item;
+    return DCAMERA_OK;
+}
+
+bool DCameraImageOffsetCropInfo::GetImageOffsetCrop(const std::string &devId, DCameraImageOffsetCropItem &item)
+{
+    std::lock_guard<std::mutex> lock(mtxLock_);
+    auto iter = map_.find(devId);
+    if (iter == map_.end()) {
+        return false;
+    }
+    item = iter->second;
+    return true;
+}
+
+int32_t DCameraImageOffsetCropInfo::ClearImageOffsetCrop(const std::string &devId)
+{
+    std::lock_guard<std::mutex> lock(mtxLock_);
+    map_.erase(devId);
+    return DCAMERA_OK;
+}
+
+FWK_IMPLEMENT_SINGLE_INSTANCE(DCameraSinkResolutionInfo);
+int32_t DCameraSinkResolutionInfo::SetResolutionList(const std::string &devId,
+    const std::vector<std::pair<int32_t, int32_t>> &list)
+{
+    std::lock_guard<std::mutex> lock(mtxLock_);
+    map_[devId] = list;
+    return DCAMERA_OK;
+}
+
+bool DCameraSinkResolutionInfo::GetResolutionList(const std::string &devId,
+    std::vector<std::pair<int32_t, int32_t>> &list)
+{
+    std::lock_guard<std::mutex> lock(mtxLock_);
+    auto iter = map_.find(devId);
+    if (iter == map_.end()) {
+        return false;
+    }
+    list = iter->second;
+    return true;
+}
+
+int32_t DCameraSinkResolutionInfo::ClearResolutionList(const std::string &devId)
+{
+    std::lock_guard<std::mutex> lock(mtxLock_);
+    map_.erase(devId);
+    return DCAMERA_OK;
+}
+
 FWK_IMPLEMENT_SINGLE_INSTANCE(DCameraAccessConfigManager);
 
 int32_t DCameraAccessConfigManager::SetAccessConfig(const sptr<IAccessListener>& listener,

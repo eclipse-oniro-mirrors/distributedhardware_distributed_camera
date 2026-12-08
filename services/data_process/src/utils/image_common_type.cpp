@@ -82,5 +82,27 @@ bool VideoConfigParams::GetEis() const
 {
     return eis_;
 }
+
+void VideoConfigParams::SetImageOffsetCrop(int32_t offsetX, int32_t offsetY)
+{
+    cropOffsetX_ = offsetX;
+    cropOffsetY_ = offsetY;
+    hasOffsetCrop_ = true;
+}
+
+bool VideoConfigParams::HasImageOffsetCrop() const
+{
+    return hasOffsetCrop_;
+}
+
+int32_t VideoConfigParams::GetCropOffsetX() const
+{
+    return cropOffsetX_;
+}
+
+int32_t VideoConfigParams::GetCropOffsetY() const
+{
+    return cropOffsetY_;
+}
 } // namespace DistributedHardware
 } // namespace OHOS
