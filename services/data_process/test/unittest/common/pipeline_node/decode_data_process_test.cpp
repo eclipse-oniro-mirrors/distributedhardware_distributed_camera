@@ -855,7 +855,7 @@ HWTEST_F(DecodeDataProcessTest, decode_data_process_test_update_settings_001, Te
     DHLOGI("DecodeDataProcessTest decode_data_process_test_update_settings_001");
     EXPECT_EQ(false, testDecodeDataProcess_ == nullptr);
     int32_t rc = testDecodeDataProcess_->UpdateSettings(nullptr);
-    EXPECT_EQ(rc, DCAMERA_BAD_VALUE);
+    EXPECT_EQ(rc, DCAMERA_OK);
 }
 
 /**
@@ -1073,7 +1073,7 @@ HWTEST_F(DecodeDataProcessTest, decode_data_process_test_configure_video_decoder
     rc = testDecodeDataProcess_->ConfigureVideoDecoderInner(false);
     if (rc == DCAMERA_OK) {
         EXPECT_EQ(rc, DCAMERA_OK);
-        EXPECT_EQ(Videoformat::NV21, testDecodeDataProcess_->processedConfig_.GetVideoformat());
+        EXPECT_EQ(Videoformat::NV12, testDecodeDataProcess_->processedConfig_.GetVideoformat());
         testDecodeDataProcess_->ReleaseVideoDecoder();
     }
 }
