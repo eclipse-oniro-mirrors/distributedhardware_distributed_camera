@@ -92,6 +92,7 @@ private:
     void InitCodecEvent();
     int32_t InitDecoder();
     int32_t ConfigureVideoDecoder();
+    int32_t ConfigureVideoDecoderInner(bool forceNv12);
     int32_t InitDecoderMetadataFormat();
     int32_t SetDecoderOutputSurface();
     int32_t StartVideoDecoder();
@@ -105,6 +106,8 @@ private:
     void IncreaseWaitDecodeCnt();
     void ReduceWaitDecodeCnt();
     void CopyDecodedImage(const sptr<SurfaceBuffer>& surBuf, int32_t alignedWidth, int32_t alignedHeight);
+    bool CopyYuvPlanes(uint8_t *dst, size_t dstSize, const uint8_t *src, int32_t alignedWidth,
+        int32_t alignedHeight);
     bool IsCorrectSurfaceBuffer(const sptr<SurfaceBuffer>& surBuf, int32_t alignedWidth, int32_t alignedHeight);
     void PostOutputDataBuffers(std::shared_ptr<DataBuffer>& outputBuffer);
     int32_t DecodeDone(std::vector<std::shared_ptr<DataBuffer>>& outputBuffers);

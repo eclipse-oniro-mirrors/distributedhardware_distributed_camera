@@ -29,6 +29,7 @@ namespace DistributedHardware {
 const std::string ENUM_VIDEOFORMAT_STRINGS[] = {
     "YUVI420", "NV12", "NV21", "RGBA_8888"
 };
+constexpr int32_t MAX_DECODER_HEIGHT_PADDING = 64;
 
 DecodeDataProcess::~DecodeDataProcess()
 {
@@ -73,7 +74,6 @@ int32_t DecodeDataProcess::InitNode(const VideoConfigParams& sourceConfig, const
         ReleaseProcessNode();
         return err;
     }
-    alignedHeight_ = GetAlignedHeight(sourceConfig_.GetHeight());
     processedConfig = processedConfig_;
     isDecoderProcess_.store(true);
     return DCAMERA_OK;
@@ -142,10 +142,41 @@ int32_t DecodeDataProcess::InitDecoder()
 
 int32_t DecodeDataProcess::ConfigureVideoDecoder()
 {
+    int32_t ret = ConfigureVideoDecoderInner(false);
+    if (ret == DCAMERA_OK) {
+        return DCAMERA_OK;
+    }
+    if (processedConfig_.GetVideoformat() == Videoformat::NV12) {
+        DHLOGE("Configure video decoder failed with native NV12 output, ret %{public}d.", ret);
+        return ret;
+    }
+    /* Format negotiation: when the requested pixel format is rejected, fall back to the
+     * decoder native NV12 output instead of failing the whole pipeline setup. This keeps
+     * the decode node working on hardware decoders that only support NV12, while the
+     * requested conversion is performed by the downstream ScaleConvert node. */
+    DHLOGW("Configure video decoder failed with format %{public}d, negotiate NV12 output.",
+        static_cast<int32_t>(processedConfig_.GetVideoformat()));
+    ReleaseVideoDecoder();
+    ReleaseDecoderSurface();
+    return ConfigureVideoDecoderInner(true);
+}
+
+int32_t DecodeDataProcess::ConfigureVideoDecoderInner(bool forceNv12)
+{
     int32_t ret = InitDecoderMetadataFormat();
     if (ret != DCAMERA_OK) {
         DHLOGE("Init video decoder metadata format failed. ret %{public}d.", ret);
         return ret;
+    }
+    if (forceNv12) {
+        /* Decoder native output negotiation: the hardware H.264/H.265 decoder on this
+         * platform only exposes NV12 (YUV420SP) as its output pixel format. NV12 and
+         * NV21 share the same YUV420 buffer sizing, so switching the requested pixel
+         * format to NV12 is buffer-safe; the following ScaleConvert node turns NV12
+         * into the consumer target format. */
+        processedConfig_.SetVideoformat(Videoformat::NV12);
+        metadataFormat_.PutIntValue("pixel_format",
+            static_cast<int32_t>(MediaAVCodec::VideoPixelFormat::NV12));
     }
 
     videoDecoder_ = MediaAVCodec::VideoDecoderFactory::CreateByMime(processType_);
@@ -397,7 +428,6 @@ void DecodeDataProcess::ReleaseProcessNode()
     waitDecoderOutputCount_ = 0;
     lastFeedDecoderInputBufferTimeUs_ = 0;
     outputTimeStampUs_ = 0;
-    alignedHeight_ = 0;
 
     if (nextDataProcess_ != nullptr) {
         nextDataProcess_->ReleaseProcessNode();
@@ -586,18 +616,80 @@ void DecodeDataProcess::GetDecoderOutputBuffer(const sptr<IConsumerSurface>& sur
         DHLOGE("Acquire surface buffer failed!");
         return;
     }
+    ret = surfaceBuffer->InvalidateCache();
+    if (ret != GSERROR_OK) {
+        DHLOGW("Invalidate cache failed. ret %{public}d", ret);
+    }
     int32_t alignedWidth = surfaceBuffer->GetStride();
     if (surfaceBuffer->GetSize() > BUFFER_MAX_SIZE || alignedWidth > ALIGNED_WIDTH_MAX_SIZE) {
         DHLOGE("surface buffer size or alignedWidth too long");
         return;
     }
-    int32_t alignedHeight = alignedHeight_;
-    DHLOGD("OutputBuffer alignedWidth %{public}d, alignedHeight %{public}d, timeStamp %{public}" PRId64" ns.",
-        alignedWidth, alignedHeight, timeStamp);
+    /* The decoder output geometry is taken from the buffer itself. Vendor decoders differ:
+     * some pad the allocated height to an alignment, others pad only the stride and report
+     * the real height (e.g. RK3568 NV12: stride 1280, height 720 while 720 is not 32-aligned).
+     * The buffer fields (stride/height/size/format) are the only portable source of truth -
+     * never derive validation sizes from an alignment guess. */
+    int32_t alignedHeight = surfaceBuffer->GetHeight();
+    DHLOGD("OutputBuffer stride %{public}d, bufH %{public}d, format %{public}d, size %{public}u, "
+        "timeStamp %{public}" PRId64" ns.",
+        alignedWidth, alignedHeight, surfaceBuffer->GetFormat(), surfaceBuffer->GetSize(), timeStamp);
     CopyDecodedImage(surfaceBuffer, alignedWidth, alignedHeight);
     surface->ReleaseBuffer(surfaceBuffer, -1);
     outputTimeStampUs_ = timeStamp;
     ReduceWaitDecodeCnt();
+}
+
+bool DecodeDataProcess::CopyYuvPlanes(uint8_t *dst, size_t dstSize, const uint8_t *src, int32_t alignedWidth,
+    int32_t alignedHeight)
+{
+    if (dst == nullptr || src == nullptr || alignedWidth <= 0 || alignedHeight <= 0) {
+        DHLOGE("CopyYuvPlanes invalid params: alignedWidth=%{public}d, alignedHeight=%{public}d",
+            alignedWidth, alignedHeight);
+        return false;
+    }
+    const int32_t frameWidth = sourceConfig_.GetWidth();
+    const int32_t frameHeight = sourceConfig_.GetHeight();
+    const int32_t strideBytes = alignedWidth;
+    if (frameWidth <= 0 || frameHeight <= 0 || strideBytes <= 0) {
+        DHLOGE("CopyYuvPlanes invalid config: frameWidth=%{public}d, frameHeight=%{public}d, strideBytes=%{public}d",
+            frameWidth, frameHeight, strideBytes);
+        return false;
+    }
+    const size_t dstFrameWidth = static_cast<size_t>(frameWidth);
+    const size_t dstFrameHeight = static_cast<size_t>(frameHeight);
+    const size_t dstStride = static_cast<size_t>(strideBytes);
+    const size_t dstAlignedHeight = static_cast<size_t>(alignedHeight);
+    const size_t yPlaneSize = dstFrameWidth * dstFrameHeight;
+    const size_t totalSize = yPlaneSize + dstFrameWidth * (dstFrameHeight / Y2UV_RATIO);
+    if (dstSize < totalSize) {
+        DHLOGE("CopyYuvPlanes dstSize=%{public}zu < totalSize=%{public}zu", dstSize, totalSize);
+        return false;
+    }
+    errno_t err = EOK;
+    if (strideBytes == frameWidth && alignedHeight == frameHeight) {
+        err = memcpy_s(dst, dstSize, src, dstSize);
+        if (err != EOK) {
+            DHLOGE("memcpy_s surface buffer failed.");
+            return false;
+        }
+        return true;
+    }
+    for (int32_t row = 0; (row < frameHeight) && (err == EOK); ++row) {
+        const size_t dstOff = static_cast<size_t>(row) * dstFrameWidth;
+        const size_t srcOff = static_cast<size_t>(row) * dstStride;
+        err = memcpy_s(dst + dstOff, dstSize - dstOff, src + srcOff, dstFrameWidth);
+    }
+    for (int32_t row = 0; (row < frameHeight / Y2UV_RATIO) && (err == EOK); ++row) {
+        const size_t dstOff = yPlaneSize + static_cast<size_t>(row) * dstFrameWidth;
+        const size_t srcOff = dstStride * dstAlignedHeight + static_cast<size_t>(row) * dstStride;
+        err = memcpy_s(dst + dstOff, dstSize - dstOff, src + srcOff, dstFrameWidth);
+    }
+    if (err != EOK) {
+        DHLOGE("memcpy_s surface buffer failed.");
+        return false;
+    }
+    return true;
 }
 
 void DecodeDataProcess::CopyDecodedImage(const sptr<SurfaceBuffer>& surBuf, int32_t alignedWidth,
@@ -618,10 +710,17 @@ void DecodeDataProcess::CopyDecodedImage(const sptr<SurfaceBuffer>& surBuf, int3
     }
     std::shared_ptr<DataBuffer> bufferOutput = std::make_shared<DataBuffer>(imageSize);
     uint8_t *addr = static_cast<uint8_t *>(surBuf->GetVirAddr());
-    errno_t err = memcpy_s(bufferOutput->Data(), bufferOutput->Size(), addr, imageSize);
-    if (err != EOK) {
-        DHLOGE("memcpy_s surface buffer failed.");
-        return;
+    if (processedConfig_.GetVideoformat() == Videoformat::RGBA_8888) {
+        errno_t err = memcpy_s(bufferOutput->Data(), bufferOutput->Size(), addr, imageSize);
+        if (err != EOK) {
+            DHLOGE("memcpy_s surface buffer failed.");
+            return;
+        }
+    } else {
+        if (!CopyYuvPlanes(static_cast<uint8_t *>(bufferOutput->Data()), bufferOutput->Size(), addr,
+            alignedWidth, alignedHeight)) {
+            return;
+        }
     }
     {
         std::lock_guard<std::mutex> lock(mtxDequeLock_);
@@ -667,9 +766,17 @@ bool DecodeDataProcess::IsCorrectSurfaceBuffer(const sptr<SurfaceBuffer>& surBuf
             alignedWidth * alignedHeight * YUV_BYTES_PER_PIXEL / Y2UV_RATIO);
         size_t yuvImageSize = static_cast<size_t>(
             sourceConfig_.GetWidth() * sourceConfig_.GetHeight() * YUV_BYTES_PER_PIXEL / Y2UV_RATIO);
-        if (yuvImageAlignedSize > surfaceBufSize || yuvImageAlignedSize < yuvImageSize) {
+        /* Also sanity-check the geometry reported by the buffer itself. The frame must fit
+         * inside the buffer, and the decoder may pad the height by at most
+         * MAX_DECODER_HEIGHT_PADDING lines. This keeps the strict window without assuming
+         * any particular vendor alignment granularity. */
+        bool isGeometryValid = (surBuf->GetWidth() >= sourceConfig_.GetWidth()) &&
+            (surBuf->GetHeight() >= sourceConfig_.GetHeight()) &&
+            (surBuf->GetHeight() <= sourceConfig_.GetHeight() + MAX_DECODER_HEIGHT_PADDING);
+        if (!isGeometryValid || yuvImageAlignedSize > surfaceBufSize || yuvImageAlignedSize < yuvImageSize) {
             DHLOGE("Buffer size error, yuvImageSize %{public}zu, yuvImageAlignedSize %{public}zu, surBufSize "
-                "%{public}" PRIu32, yuvImageSize, yuvImageAlignedSize, surBuf->GetSize());
+                "%{public}" PRIu32 ", bufW %{public}d, bufH %{public}d", yuvImageSize, yuvImageAlignedSize,
+                surBuf->GetSize(), surBuf->GetWidth(), surBuf->GetHeight());
             return false;
         }
     }
