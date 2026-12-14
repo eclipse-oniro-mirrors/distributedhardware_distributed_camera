@@ -294,22 +294,16 @@ int32_t DCameraHandler::CreateDHItem(sptr<CameraStandard::CameraDevice>& info, D
 
 int32_t DCameraHandler::CreateMeatdataStr(sptr<CameraStandard::CameraDevice>& info, cJSON *root)
 {
-    CHECK_AND_RETURN_RET_LOG(cameraManager_ == nullptr, DCAMERA_BAD_VALUE, "cameraManager is null");
-    sptr<CameraStandard::CameraInput> cameraInput = nullptr;
-    int32_t rv = cameraManager_->CreateCameraInput(info, &cameraInput);
-    if (rv != DCAMERA_OK) {
-        DHLOGE("create cameraInput failed");
-        return DCAMERA_BAD_VALUE;
-    }
-    CHECK_AND_RETURN_RET_LOG(cameraInput == nullptr, DCAMERA_BAD_VALUE, "cameraInput is null");
+    CHECK_AND_RETURN_RET_LOG(info == nullptr, DCAMERA_BAD_VALUE, "camera info is null");
+    std::shared_ptr<OHOS::Camera::CameraMetadata> metadata = info->GetCameraAbility();
+    CHECK_AND_RETURN_RET_LOG(metadata == nullptr, DCAMERA_BAD_VALUE, "get camera ability failed");
     std::hash<std::string> h;
-    std::string abilityStr = cameraInput->GetCameraSettings();
+    std::string abilityStr = OHOS::Camera::MetadataUtils::EncodeToString(metadata);
     DHLOGI("abilityString hash: %{public}zu, length: %{public}zu", h(abilityStr), abilityStr.length());
 
     std::string encStr = Base64Encode(reinterpret_cast<const unsigned char*>(abilityStr.c_str()), abilityStr.length());
     DHLOGI("encodeString hash: %zu, length: %zu", h(encStr), encStr.length());
     cJSON_AddStringToObject(root, CAMERA_METADATA_KEY.c_str(), encStr.c_str());
-    CHECK_AND_LOG(cameraInput->Release() != DCAMERA_OK, "cameraInput Release failed");
     return DCAMERA_OK;
 }
 
