@@ -13,6 +13,7 @@
  * limitations under the License.
  */
 
+#include <atomic>
 #include <chrono>
 #include <gtest/gtest.h>
 #include <securec.h>
@@ -1085,6 +1086,233 @@ HWTEST_F(DCameraStreamDataProcessProducerTest, dcamera_stream_data_process_produ
     producer->syncMem_ = syncSharedMem;
     producer->UpdateProducerWorkMode(param);
     EXPECT_EQ(false, producer->workModeParam_.isAVsync);
+}
+
+namespace {
+constexpr int32_t SYNC_MEM_UT_LEN = static_cast<int32_t>(
+    sizeof(DCameraStreamDataProcessProducer::SyncSharedData));
+constexpr uint32_t SYNC_THREAD_WAIT_MS = 50;
+constexpr int64_t SYNC_LOCK_WAIT_UPPER_MS = 5000;
+constexpr int64_t SYNC_LOCK_WAIT_LOWER_MS = 500;
+
+sptr<Ashmem> CreateSyncMemWithLock(int32_t lockValue)
+{
+    sptr<Ashmem> syncMem = Ashmem::CreateAshmem("dcamera_sync_producer_ut", SYNC_MEM_UT_LEN);
+    if (syncMem == nullptr) {
+        return nullptr;
+    }
+    if (!syncMem->MapReadAndWriteAshmem()) {
+        return nullptr;
+    }
+    DCameraStreamDataProcessProducer::SyncSharedData syncData {};
+    syncData.lock = lockValue;
+    if (!syncMem->WriteToAshmem(static_cast<void *>(&syncData),
+        static_cast<int32_t>(sizeof(syncData)), 0)) {
+        return nullptr;
+    }
+    return syncMem;
+}
+
+void PrepareProducerSyncMem(const std::shared_ptr<DCameraStreamDataProcessProducer>& producer, sptr<Ashmem> syncMem)
+{
+    producer->syncMem_ = syncMem;
+    producer->workModeParam_.isAVsync = true;
+    producer->workModeParam_.sharedMemLen = SYNC_MEM_UT_LEN;
+}
+}
+
+/**
+ * @tc.name: Stop_SyncThread_001
+ * @tc.desc: Verify Stop releases syncMem_ only after the sync thread is joined, without crash or block.
+ * @tc.type: FUNC
+ * @tc.require: issue
+ */
+HWTEST_F(DCameraStreamDataProcessProducerTest, Stop_SyncThread_001, TestSize.Level1)
+{
+    DHLOGI("DCameraStreamDataProcessProducerTest Stop_SyncThread_001");
+    ASSERT_NE(producer_, nullptr);
+    producer_->streamType_ = CONTINUOUS_FRAME;
+    auto syncMem = CreateSyncMemWithLock(0);
+    ASSERT_NE(syncMem, nullptr);
+    PrepareProducerSyncMem(producer_, syncMem);
+    syncMem = nullptr;
+
+    producer_->Start();
+    auto buffer = std::make_shared<DataBuffer>(100);
+    buffer->frameInfo_.rawTime = 1000000;
+    {
+        std::lock_guard<std::mutex> lock(producer_->syncBufferMutex_);
+        producer_->syncBufferQueue_.push_back(buffer);
+    }
+    producer_->syncBufferCond_.notify_one();
+    std::this_thread::sleep_for(std::chrono::milliseconds(SYNC_THREAD_WAIT_MS));
+
+    auto begin = std::chrono::steady_clock::now();
+    producer_->Stop();
+    auto elapsedMs = std::chrono::duration_cast<std::chrono::milliseconds>(
+        std::chrono::steady_clock::now() - begin).count();
+
+    EXPECT_EQ(DCameraStreamDataProcessProducer::DCAMERA_PRODUCER_STATE_STOP, producer_->state_.load());
+    EXPECT_EQ(producer_->syncMem_, nullptr);
+    EXPECT_FALSE(producer_->syncRunning_.load());
+    EXPECT_LT(elapsedMs, SYNC_LOCK_WAIT_UPPER_MS);
+}
+
+/**
+ * @tc.name: SyncVideoFrame_LockTimeout_001
+ * @tc.desc: Verify SyncVideoFrame returns DCAMERA_BAD_VALUE after bounded retries when the sync lock stays busy.
+ * @tc.type: FUNC
+ * @tc.require: issue
+ */
+HWTEST_F(DCameraStreamDataProcessProducerTest, SyncVideoFrame_LockTimeout_001, TestSize.Level1)
+{
+    DHLOGI("DCameraStreamDataProcessProducerTest SyncVideoFrame_LockTimeout_001");
+    ASSERT_NE(producer_, nullptr);
+    auto syncMem = CreateSyncMemWithLock(0);
+    ASSERT_NE(syncMem, nullptr);
+    PrepareProducerSyncMem(producer_, syncMem);
+    producer_->syncRunning_.store(true);
+
+    auto begin = std::chrono::steady_clock::now();
+    int32_t result = producer_->SyncVideoFrame(1000000);
+    auto elapsedMs = std::chrono::duration_cast<std::chrono::milliseconds>(
+        std::chrono::steady_clock::now() - begin).count();
+    producer_->syncRunning_.store(false);
+
+    EXPECT_EQ(DCAMERA_BAD_VALUE, result);
+    EXPECT_GE(elapsedMs, SYNC_LOCK_WAIT_LOWER_MS);
+    EXPECT_LT(elapsedMs, SYNC_LOCK_WAIT_UPPER_MS);
+}
+
+/**
+ * @tc.name: SyncVideoFrame_LockAbort_001
+ * @tc.desc: Verify SyncVideoFrame aborts the retry loop immediately when syncRunning_ is false.
+ * @tc.type: FUNC
+ * @tc.require: issue
+ */
+HWTEST_F(DCameraStreamDataProcessProducerTest, SyncVideoFrame_LockAbort_001, TestSize.Level1)
+{
+    DHLOGI("DCameraStreamDataProcessProducerTest SyncVideoFrame_LockAbort_001");
+    ASSERT_NE(producer_, nullptr);
+    auto syncMem = CreateSyncMemWithLock(0);
+    ASSERT_NE(syncMem, nullptr);
+    PrepareProducerSyncMem(producer_, syncMem);
+    producer_->syncRunning_.store(false);
+
+    auto begin = std::chrono::steady_clock::now();
+    int32_t result = producer_->SyncVideoFrame(1000000);
+    auto elapsedMs = std::chrono::duration_cast<std::chrono::milliseconds>(
+        std::chrono::steady_clock::now() - begin).count();
+
+    EXPECT_EQ(DCAMERA_BAD_VALUE, result);
+    EXPECT_LT(elapsedMs, SYNC_LOCK_WAIT_LOWER_MS);
+}
+
+/**
+ * @tc.name: UpdateVideoClock_LockTimeout_001
+ * @tc.desc: Verify UpdateVideoClock stops waiting after bounded retries when the sync lock stays busy.
+ * @tc.type: FUNC
+ * @tc.require: issue
+ */
+HWTEST_F(DCameraStreamDataProcessProducerTest, UpdateVideoClock_LockTimeout_001, TestSize.Level1)
+{
+    DHLOGI("DCameraStreamDataProcessProducerTest UpdateVideoClock_LockTimeout_001");
+    ASSERT_NE(producer_, nullptr);
+    auto syncMem = CreateSyncMemWithLock(0);
+    ASSERT_NE(syncMem, nullptr);
+    PrepareProducerSyncMem(producer_, syncMem);
+    producer_->syncRunning_.store(true);
+
+    auto begin = std::chrono::steady_clock::now();
+    producer_->UpdateVideoClock(1000000);
+    auto elapsedMs = std::chrono::duration_cast<std::chrono::milliseconds>(
+        std::chrono::steady_clock::now() - begin).count();
+    producer_->syncRunning_.store(false);
+
+    EXPECT_GE(elapsedMs, SYNC_LOCK_WAIT_LOWER_MS);
+    EXPECT_LT(elapsedMs, SYNC_LOCK_WAIT_UPPER_MS);
+}
+
+/**
+ * @tc.name: UpdateVideoClock_LockAbort_001
+ * @tc.desc: Verify UpdateVideoClock aborts the retry loop immediately when syncRunning_ is false.
+ * @tc.type: FUNC
+ * @tc.require: issue
+ */
+HWTEST_F(DCameraStreamDataProcessProducerTest, UpdateVideoClock_LockAbort_001, TestSize.Level1)
+{
+    DHLOGI("DCameraStreamDataProcessProducerTest UpdateVideoClock_LockAbort_001");
+    ASSERT_NE(producer_, nullptr);
+    auto syncMem = CreateSyncMemWithLock(0);
+    ASSERT_NE(syncMem, nullptr);
+    PrepareProducerSyncMem(producer_, syncMem);
+    producer_->syncRunning_.store(false);
+
+    auto begin = std::chrono::steady_clock::now();
+    producer_->UpdateVideoClock(1000000);
+    auto elapsedMs = std::chrono::duration_cast<std::chrono::milliseconds>(
+        std::chrono::steady_clock::now() - begin).count();
+
+    EXPECT_LT(elapsedMs, SYNC_LOCK_WAIT_LOWER_MS);
+}
+
+/**
+ * @tc.name: WritePtsAndAddBuffer_LockTimeout_001
+ * @tc.desc: Verify WritePtsAndAddBuffer stops waiting after bounded retries instead of spinning forever.
+ * @tc.type: FUNC
+ * @tc.require: issue
+ */
+HWTEST_F(DCameraStreamDataProcessProducerTest, WritePtsAndAddBuffer_LockTimeout_001, TestSize.Level1)
+{
+    DHLOGI("DCameraStreamDataProcessProducerTest WritePtsAndAddBuffer_LockTimeout_001");
+    ASSERT_NE(producer_, nullptr);
+    auto syncMem = CreateSyncMemWithLock(0);
+    ASSERT_NE(syncMem, nullptr);
+    PrepareProducerSyncMem(producer_, syncMem);
+    auto buffer = std::make_shared<DataBuffer>(100);
+    buffer->frameInfo_.rawTime = 1000000;
+
+    auto begin = std::chrono::steady_clock::now();
+    producer_->WritePtsAndAddBuffer(buffer);
+    auto elapsedMs = std::chrono::duration_cast<std::chrono::milliseconds>(
+        std::chrono::steady_clock::now() - begin).count();
+
+    EXPECT_GE(elapsedMs, SYNC_LOCK_WAIT_LOWER_MS);
+    EXPECT_LT(elapsedMs, SYNC_LOCK_WAIT_UPPER_MS);
+    {
+        std::lock_guard<std::mutex> lock(producer_->syncBufferMutex_);
+        EXPECT_TRUE(producer_->syncBufferQueue_.empty());
+    }
+}
+
+/**
+ * @tc.name: UpdateProducerWorkMode_Concurrent_001
+ * @tc.desc: Verify UpdateProducerWorkMode releasing syncMem_ is serialized with concurrent SyncVideoFrame.
+ * @tc.type: FUNC
+ * @tc.require: issue
+ */
+HWTEST_F(DCameraStreamDataProcessProducerTest, UpdateProducerWorkMode_Concurrent_001, TestSize.Level1)
+{
+    DHLOGI("DCameraStreamDataProcessProducerTest UpdateProducerWorkMode_Concurrent_001");
+    ASSERT_NE(producer_, nullptr);
+    auto syncMem = CreateSyncMemWithLock(1);
+    ASSERT_NE(syncMem, nullptr);
+    PrepareProducerSyncMem(producer_, syncMem);
+    syncMem = nullptr;
+
+    std::atomic<bool> stopReader(false);
+    std::thread reader([this, &stopReader]() {
+        while (!stopReader.load()) {
+            producer_->SyncVideoFrame(1000000);
+        }
+    });
+    std::this_thread::sleep_for(std::chrono::milliseconds(SYNC_THREAD_WAIT_MS));
+    producer_->UpdateProducerWorkMode(WorkModeParam(-1, 0, 0, false));
+    stopReader.store(true);
+    reader.join();
+
+    EXPECT_FALSE(producer_->workModeParam_.isAVsync);
+    EXPECT_EQ(producer_->syncMem_, nullptr);
 }
 } // namespace DistributedHardware
 } // namespace OHOS
