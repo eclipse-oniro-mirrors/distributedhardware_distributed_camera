@@ -31,6 +31,10 @@
 #include "dcamera_source_imu_sensor.h"
 namespace OHOS {
 namespace DistributedHardware {
+namespace {
+constexpr int32_t SYNC_LOCK_MAX_RETRY = 100;
+constexpr int32_t SYNC_LOCK_RETRY_INTERVAL_MS = 10;
+}
 DCameraStreamDataProcessProducer::DCameraStreamDataProcessProducer(std::string devId, std::string dhId,
     int32_t streamId, DCStreamType streamType)
     : devId_(devId), dhId_(dhId), streamId_(streamId), streamType_(streamType), eventHandler_(nullptr),
@@ -114,15 +118,18 @@ void DCameraStreamDataProcessProducer::Stop()
             eventHandler_ = nullptr;
         }
         // Stop the audio and video synchronization thread
-        if (syncMem_ != nullptr) {
-            syncMem_->UnmapAshmem();
-            syncMem_->CloseAshmem();
-            syncMem_ = nullptr;
-        }
         syncRunning_.store(false);
         syncBufferCond_.notify_all();
         if (syncThread_.joinable()) {
             syncThread_.join();
+        }
+        {
+            std::lock_guard<std::mutex> lock(workModeParamMtx_);
+            if (syncMem_ != nullptr) {
+                syncMem_->UnmapAshmem();
+                syncMem_->CloseAshmem();
+                syncMem_ = nullptr;
+            }
         }
     } else {
         producerCon_.notify_one();
@@ -536,10 +543,16 @@ void DCameraStreamDataProcessProducer::WritePtsAndAddBuffer(const std::shared_pt
     SyncSharedData *readSyncSharedData = reinterpret_cast<SyncSharedData *>(const_cast<void *>(syncData));
     CHECK_AND_RETURN_LOG(readSyncSharedData == nullptr, "read SyncData failed");
     // get voliate lock
+    int32_t retryCount = 0;
     while (!readSyncSharedData->lock) {
-        DHLOGI("readSyncSharedData->lock is false");
+        if (++retryCount > SYNC_LOCK_MAX_RETRY) {
+            DHLOGE("WritePtsAndAddBuffer wait for lock timeout");
+            return;
+        }
+        std::this_thread::sleep_for(std::chrono::milliseconds(SYNC_LOCK_RETRY_INTERVAL_MS));
         syncData = syncMem_->ReadFromAshmem(workModeParam_.sharedMemLen, 0);
         readSyncSharedData = reinterpret_cast<SyncSharedData *>(const_cast<void *>(syncData));
+        CHECK_AND_RETURN_LOG(readSyncSharedData == nullptr, "read SyncData failed.");
     }
 
     readSyncSharedData->lock = 0;
@@ -642,25 +655,27 @@ bool DCameraStreamDataProcessProducer::WaitForVideoFrame(std::shared_ptr<DataBuf
     return false; // don't exit
 }
 
-int32_t DCameraStreamDataProcessProducer::SyncVideoFrame(uint64_t videoPtsUs)
+int32_t DCameraStreamDataProcessProducer::ReadSyncLockedData(int64_t &audioPts, int64_t &audioUpdatePts,
+    float &audioSpeed)
 {
-    int64_t videoPts = static_cast<int64_t>(videoPtsUs / DCAMERA_NS_TO_MS); // us -> ms
-    int64_t audioPts = 0; // get audio timestamp from shared memory
-    int64_t audioUpdatePts = 0; // audio update time
-    float audioSpeed = 1.0f; // audio playback speed factor
-    bool ret = false;
-    CHECK_AND_RETURN_RET_LOG(syncMem_ == nullptr, DCAMERA_BAD_VALUE, "SyncVideoFrame: syncMem_ is nullptr.");
     auto syncData = syncMem_->ReadFromAshmem(workModeParam_.sharedMemLen, 0);
     SyncSharedData *readSyncSharedData = reinterpret_cast<SyncSharedData *>(const_cast<void *>(syncData));
     CHECK_AND_RETURN_RET_LOG(readSyncSharedData == nullptr, DCAMERA_BAD_VALUE, "read SyncData failed");
     // get voliate lock
+    int32_t retryCount = 0;
     while (!readSyncSharedData->lock) {
-        DHLOGI("readSyncSharedData->lock is false");
+        if (!syncRunning_.load() || ++retryCount > SYNC_LOCK_MAX_RETRY) {
+            DHLOGE("SyncVideoFrame aborted, syncRunning_: %{public}d, retryCount: %{public}d",
+                syncRunning_.load(), retryCount);
+            return DCAMERA_BAD_VALUE;
+        }
+        std::this_thread::sleep_for(std::chrono::milliseconds(SYNC_LOCK_RETRY_INTERVAL_MS));
         syncData = syncMem_->ReadFromAshmem(workModeParam_.sharedMemLen, 0);
         readSyncSharedData = reinterpret_cast<SyncSharedData *>(const_cast<void *>(syncData));
+        CHECK_AND_RETURN_RET_LOG(readSyncSharedData == nullptr, DCAMERA_BAD_VALUE, "read SyncData failed");
     }
     readSyncSharedData->lock = 0;
-    ret = syncMem_->WriteToAshmem(static_cast<void *>(readSyncSharedData), sizeof(SyncSharedData), 0);
+    bool ret = syncMem_->WriteToAshmem(static_cast<void *>(readSyncSharedData), sizeof(SyncSharedData), 0);
     CHECK_AND_RETURN_RET_LOG(!ret, DCAMERA_BAD_VALUE, "write sync data failed!");
     audioPts = static_cast<int64_t>(readSyncSharedData->audio_current_pts / DCAMERA_US_TO_MS); // us -> ms
     audioUpdatePts = static_cast<int64_t>(readSyncSharedData->audio_update_clock / DCAMERA_US_TO_MS); // us -> ms
@@ -668,6 +683,19 @@ int32_t DCameraStreamDataProcessProducer::SyncVideoFrame(uint64_t videoPtsUs)
     readSyncSharedData->lock = 1;
     ret = syncMem_->WriteToAshmem(static_cast<void *>(readSyncSharedData), sizeof(SyncSharedData), 0);
     CHECK_AND_RETURN_RET_LOG(!ret, DCAMERA_BAD_VALUE, "write sync data failed!");
+    return DCAMERA_OK;
+}
+
+int32_t DCameraStreamDataProcessProducer::SyncVideoFrame(uint64_t videoPtsUs)
+{
+    int64_t videoPts = static_cast<int64_t>(videoPtsUs / DCAMERA_NS_TO_MS); // us -> ms
+    int64_t audioPts = 0; // get audio timestamp from shared memory
+    int64_t audioUpdatePts = 0; // audio update time
+    float audioSpeed = 1.0f; // audio playback speed factor
+    std::lock_guard<std::mutex> lock(workModeParamMtx_);
+    CHECK_AND_RETURN_RET_LOG(syncMem_ == nullptr, DCAMERA_BAD_VALUE, "SyncVideoFrame: syncMem_ is nullptr.");
+    int32_t lockRet = ReadSyncLockedData(audioPts, audioUpdatePts, audioSpeed);
+    CHECK_AND_RETURN_RET_LOG(lockRet != DCAMERA_OK, lockRet, "SyncVideoFrame: read sync data failed.");
 
     int64_t currentTime = static_cast<int64_t>(GetNowTimeStampMs());
     int64_t estimatedPts = static_cast<int64_t>(audioPts + (currentTime - audioUpdatePts) * audioSpeed);
@@ -698,11 +726,9 @@ int32_t DCameraStreamDataProcessProducer::SyncVideoFrame(uint64_t videoPtsUs)
 
 void DCameraStreamDataProcessProducer::UpdateVideoClock(uint64_t videoPtsUs)
 {
-    {
-        std::lock_guard<std::mutex> lock(workModeParamMtx_);
-        if (!workModeParam_.isAVsync) {
-            return;
-        }
+    std::lock_guard<std::mutex> lock(workModeParamMtx_);
+    if (!workModeParam_.isAVsync) {
+        return;
     }
 
     CHECK_AND_RETURN_LOG(syncMem_ == nullptr, "UpdateVideoClock: syncMem_ is nullptr.");
@@ -710,9 +736,17 @@ void DCameraStreamDataProcessProducer::UpdateVideoClock(uint64_t videoPtsUs)
     auto syncData = syncMem_->ReadFromAshmem(workModeParam_.sharedMemLen, 0);
     SyncSharedData *readSyncSharedData = reinterpret_cast<SyncSharedData *>(const_cast<void *>(syncData));
     CHECK_AND_RETURN_LOG(readSyncSharedData == nullptr, "read SyncData failed");
+    int32_t retryCount = 0;
     while (!readSyncSharedData->lock) {
+        if (!syncRunning_.load() || ++retryCount > SYNC_LOCK_MAX_RETRY) {
+            DHLOGE("UpdateVideoClock aborted, syncRunning_: %{public}d, retryCount: %{public}d",
+                syncRunning_.load(), retryCount);
+            return;
+        }
+        std::this_thread::sleep_for(std::chrono::milliseconds(SYNC_LOCK_RETRY_INTERVAL_MS));
         syncData = syncMem_->ReadFromAshmem(workModeParam_.sharedMemLen, 0);
         readSyncSharedData = reinterpret_cast<SyncSharedData *>(const_cast<void *>(syncData));
+        CHECK_AND_RETURN_LOG(readSyncSharedData == nullptr, "read SyncData failed");
     }
     readSyncSharedData->lock = 0;
     bool ret = syncMem_->WriteToAshmem(static_cast<void *>(readSyncSharedData), sizeof(SyncSharedData), 0);
@@ -729,17 +763,15 @@ void DCameraStreamDataProcessProducer::UpdateVideoClock(uint64_t videoPtsUs)
 void DCameraStreamDataProcessProducer::UpdateProducerWorkMode(const WorkModeParam& param)
 {
     DHLOGI("begin update producer workmode");
-    if (!param.isAVsync) {
-        if (syncMem_ != nullptr) {
+    {
+        std::lock_guard<std::mutex> lock(workModeParamMtx_);
+        workModeParam_ = param;
+        if (!param.isAVsync && syncMem_ != nullptr) {
             syncMem_->UnmapAshmem();
             syncMem_->CloseAshmem();
             syncMem_ = nullptr;
             DHLOGI("syncMem_ release success.");
         }
-    }
-    {
-        std::lock_guard<std::mutex> lock(workModeParamMtx_);
-        workModeParam_ = param;
     }
     DHLOGI("update producer workmode success");
 }

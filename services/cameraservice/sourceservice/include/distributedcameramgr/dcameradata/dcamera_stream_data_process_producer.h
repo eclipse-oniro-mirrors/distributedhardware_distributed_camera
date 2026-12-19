@@ -72,6 +72,7 @@ private:
     void SyncVideoThread();
     bool WaitForVideoFrame(std::shared_ptr<DataBuffer>& buffer);
     int32_t SyncVideoFrame(uint64_t videoPtsUs);
+    int32_t ReadSyncLockedData(int64_t &audioPts, int64_t &audioUpdatePts, float &audioSpeed);
     void UpdateVideoClock(uint64_t videoPtsUs);
     bool SetIMUTOBuffer(const DCameraBuffer& sharedMemory, const std::shared_ptr<DataBuffer>& buffer);
     bool UnmarshalIMUData(const std::string& jsonStr, std::vector<uint8_t>& result);
