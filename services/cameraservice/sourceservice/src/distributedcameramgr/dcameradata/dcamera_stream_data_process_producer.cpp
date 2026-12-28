@@ -664,11 +664,13 @@ int32_t DCameraStreamDataProcessProducer::ReadSyncLockedData(int64_t &audioPts, 
     // get voliate lock
     int32_t retryCount = 0;
     while (!readSyncSharedData->lock) {
-        if (!syncRunning_.load() || ++retryCount > SYNC_LOCK_MAX_RETRY) {
-            DHLOGE("SyncVideoFrame aborted, syncRunning_: %{public}d, retryCount: %{public}d",
-                syncRunning_.load(), retryCount);
-            return DCAMERA_BAD_VALUE;
-        }
+        CHECK_AND_RETURN_RET_LOG(!syncRunning_.load(), DCAMERA_BAD_VALUE,
+            "SyncVideoFrame aborted, syncRunning_: %{public}d, retryCount: %{public}d",
+            syncRunning_.load(), retryCount);
+        ++retryCount;
+        CHECK_AND_RETURN_RET_LOG(retryCount > SYNC_LOCK_MAX_RETRY, DCAMERA_BAD_VALUE,
+            "SyncVideoFrame aborted, syncRunning_: %{public}d, retryCount: %{public}d",
+            syncRunning_.load(), retryCount);
         std::this_thread::sleep_for(std::chrono::milliseconds(SYNC_LOCK_RETRY_INTERVAL_MS));
         syncData = syncMem_->ReadFromAshmem(workModeParam_.sharedMemLen, 0);
         readSyncSharedData = reinterpret_cast<SyncSharedData *>(const_cast<void *>(syncData));
@@ -738,11 +740,13 @@ void DCameraStreamDataProcessProducer::UpdateVideoClock(uint64_t videoPtsUs)
     CHECK_AND_RETURN_LOG(readSyncSharedData == nullptr, "read SyncData failed");
     int32_t retryCount = 0;
     while (!readSyncSharedData->lock) {
-        if (!syncRunning_.load() || ++retryCount > SYNC_LOCK_MAX_RETRY) {
-            DHLOGE("UpdateVideoClock aborted, syncRunning_: %{public}d, retryCount: %{public}d",
-                syncRunning_.load(), retryCount);
-            return;
-        }
+        CHECK_AND_RETURN_LOG(!syncRunning_.load(),
+            "UpdateVideoClock aborted, syncRunning_: %{public}d, retryCount: %{public}d",
+            syncRunning_.load(), retryCount);
+        ++retryCount;
+        CHECK_AND_RETURN_LOG(retryCount > SYNC_LOCK_MAX_RETRY,
+            "UpdateVideoClock aborted, syncRunning_: %{public}d, retryCount: %{public}d",
+            syncRunning_.load(), retryCount);
         std::this_thread::sleep_for(std::chrono::milliseconds(SYNC_LOCK_RETRY_INTERVAL_MS));
         syncData = syncMem_->ReadFromAshmem(workModeParam_.sharedMemLen, 0);
         readSyncSharedData = reinterpret_cast<SyncSharedData *>(const_cast<void *>(syncData));
