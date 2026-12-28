@@ -17,6 +17,8 @@
 #define OHOS_DCAMERA_SOURCE_DEV_H
 
 #include <set>
+#include <utility>
+#include <vector>
 
 #include "dcamera_index.h"
 #include "dcamera_source_event.h"
@@ -29,6 +31,8 @@
 
 #include "v1_1/id_camera_provider_callback.h"
 #include "v1_1/id_camera_provider.h"
+
+struct cJSON;
 
 namespace OHOS {
 namespace DistributedHardware {
@@ -103,11 +107,38 @@ private:
     using DCameraNotifyFunc = void (DCameraSourceDev::*)(DCAMERA_EVENT eventType, DCameraSourceEvent& event,
         int32_t result);
 
+    // C-001 v2.0 Sec.2 step 1-2 expansion decision context, shared between the selection and
+    // the rewrite/log stages of ExpandCaptureResolution (internal refactor, behavior neutral).
+    struct ExpansionDecision {
+        int32_t targetWidth = 0;
+        int32_t targetHeight = 0;
+        int32_t idealWidth = 0;
+        int32_t idealHeight = 0;
+        int32_t offsetX = 0;
+        int32_t offsetY = 0;
+        int32_t selectedWidth = 0;
+        int32_t selectedHeight = 0;
+        bool found = false;
+        bool isLevelA = false;
+    };
+
     void NotifyResult(DCAMERA_EVENT eventType, DCameraSourceEvent& event, int32_t result);
     void NotifyRegisterResult(DCAMERA_EVENT eventType, DCameraSourceEvent& event, int32_t result);
     void NotifyHalResult(DCAMERA_EVENT eventType, DCameraSourceEvent& event, int32_t result);
     void HitraceAndHisyseventImpl(std::vector<std::shared_ptr<DCCaptureInfo>>& captureInfos);
     int32_t ParseEnableParam(std::shared_ptr<DCameraRegistParam>& param, std::string& ability);
+    void ParseImageOffsetCrop(const std::string& devId, cJSON* root);
+    void ParseSinkResolutions(const std::string& devId, const std::string& sinkAttrs);
+    void CollectFormatResolutions(cJSON* resolution, std::set<std::pair<int32_t, int32_t>>& mergedSet,
+        const std::string& devId);
+    void CollectResolutionEntries(cJSON* formatItem, std::set<std::pair<int32_t, int32_t>>& mergedSet,
+        const std::string& devId);
+    void ExpandCaptureResolution(const std::shared_ptr<DCCaptureInfo>& captureInfo);
+    void ExpandContinuousCaptureResolutions(std::vector<std::shared_ptr<DCCaptureInfo>>& captureInfos);
+    void SelectExpansionPair(const std::vector<std::pair<int32_t, int32_t>>& resolutionList,
+        ExpansionDecision& decision);
+    void ApplyExpansionDecision(const std::shared_ptr<DCCaptureInfo>& captureInfo,
+        const ExpansionDecision& decision);
     void DoProcessData(const AppExecFwk::InnerEvent::Pointer &event);
     void DoProcesHDFEvent(const AppExecFwk::InnerEvent::Pointer &event);
     void DoHicollieProcess();

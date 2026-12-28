@@ -65,6 +65,21 @@ private:
     void Crop(ImageUnitInfo& sourceConfig, ImageUnitInfo& targetConfig);
     void CropConvert(ImageUnitInfo& sourceConfig, ImageUnitInfo& targetConfig, int crop_width,
         int crop_height, uint8_t* dstY, uint8_t* dstU, uint8_t* dstV, std::shared_ptr<DataBuffer> cropBuf);
+    // Contract C-001 v2.0 §4 T5': same level as Crop. (Crop is private in this baseline; tests
+    // access via -Dprivate=public. Definition only in the non-FFmpeg variant
+    // scale_convert_process.cpp.)
+    void CropByOffset(ImageUnitInfo& sourceConfig, ImageUnitInfo& targetConfig);
+    // CropByOffset helpers (codecheck split kept from G-984; non-FFmpeg variant only):
+    // CalcOffsetCropWindow = contract C-001 v2.0 §2 step 3 window math -- the window is ALWAYS
+    // the targetConfig_ resolution (zero scale, invariant I-6); (W_s,H_s)==(W_t,H_t) or an
+    // invalid target returns false (pass through, no crop). CopyCropPlanesByOffset = I420 plane
+    // row copy into the crop buffer (skeleton unchanged).
+    bool CalcOffsetCropWindow(int32_t srcWidth, int32_t srcHeight, int32_t& left, int32_t& top,
+        int32_t& cropWidth, int32_t& cropHeight);   // v2: cropWidth/Height == targetConfig_ W/H
+    bool CopyCropPlanesByOffset(const ImageUnitInfo& sourceConfig, uint8_t *dstY, uint8_t *dstU, uint8_t *dstV,
+        int32_t left, int32_t top, int32_t cropWidth, int32_t cropHeight);
+    // systemSwitch crop dispatch extracted from ProcessData (codecheck split, semantics unchanged).
+    void DoCropDispatch(ImageUnitInfo& srcImgInfo, ImageUnitInfo& dstImgInfo);
 #ifdef DCAMERA_SUPPORT_FFMPEG
     int32_t CopyYUV420SrcData(const ImageUnitInfo& srcImgInfo);
     int32_t CopyNV12SrcData(const ImageUnitInfo& srcImgInfo);

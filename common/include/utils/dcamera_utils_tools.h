@@ -24,6 +24,8 @@
 #include <memory>
 #include <functional>
 #include <queue>
+#include <utility>
+#include <vector>
 #include "dhfwk_single_instance.h"
 #include "iaccess_listener.h"
 
@@ -116,6 +118,48 @@ public:
     int32_t GetSystemSwitchRotation(std::string devId);
 private:
     std::map<std::string, DCameraSystemSwitchItem> map_ = {};
+    std::mutex mtxLock_;
+};
+
+/**
+ * @brief Image offset crop parameter item of one device.
+ */
+class DCameraImageOffsetCropItem {
+public:
+    DCameraImageOffsetCropItem() = default;
+    DCameraImageOffsetCropItem(int32_t offsetX, int32_t offsetY);
+    int32_t GetOffsetX() const;   // default 0
+    int32_t GetOffsetY() const;   // default 0
+private:
+    int32_t offsetX_ = 0;
+    int32_t offsetY_ = 0;
+};
+
+/**
+ * @brief Device-level image offset crop parameter storage singleton.
+ */
+class DCameraImageOffsetCropInfo {
+    FWK_DECLARE_SINGLE_INSTANCE(DCameraImageOffsetCropInfo);
+public:
+    int32_t SetImageOffsetCrop(const std::string &devId, int32_t offsetX, int32_t offsetY);
+    bool GetImageOffsetCrop(const std::string &devId, DCameraImageOffsetCropItem &item);
+    int32_t ClearImageOffsetCrop(const std::string &devId);
+private:
+    std::map<std::string, DCameraImageOffsetCropItem> map_ = {};
+    std::mutex mtxLock_;
+};
+
+/**
+ * @brief Device-level sink resolution capability list cache singleton.
+ */
+class DCameraSinkResolutionInfo {
+    FWK_DECLARE_SINGLE_INSTANCE(DCameraSinkResolutionInfo);
+public:
+    int32_t SetResolutionList(const std::string &devId, const std::vector<std::pair<int32_t, int32_t>> &list);
+    bool GetResolutionList(const std::string &devId, std::vector<std::pair<int32_t, int32_t>> &list);
+    int32_t ClearResolutionList(const std::string &devId);
+private:
+    std::map<std::string, std::vector<std::pair<int32_t, int32_t>>> map_ = {};
     std::mutex mtxLock_;
 };
 

@@ -15,11 +15,15 @@
 
 #include <gtest/gtest.h>
 
+#include <utility>
+#include <vector>
+
 #define private public
 #include "dcamera_source_dev.h"
 #undef private
 
 #include "accesstoken_kit.h"
+#include "dcamera_source_imu_sensor.h"
 #include "dcamera_source_state.h"
 #include "dcamera_utils_tools.h"
 #include "distributed_camera_constants.h"
@@ -51,6 +55,7 @@ public:
 
 namespace {
 const std::string TEST_DEVICE_ID = "bb536a637105409e904d4da83790a4a7";
+const std::string TEST_DEVICE_ID_B = "aa536a637105409e904d4da83790a4b8";
 const std::string TEST_CAMERA_DH_ID_0 = "camera_0";
 const std::string TEST_REQID = "";
 const std::string TEST_VER = "1.0";
@@ -59,12 +64,61 @@ const std::string TEST_SRC_ATTRS = "";
 const int32_t TEST_WIDTH = 1920;
 const int32_t TEST_HEIGTH = 1080;
 const int32_t TEST_SLEEP_SEC = 200000;
+// Contract C-001 v2.0 Sec.3 golden vectors: sink attrs capability list and expansion expectations
+const std::string TEST_SINK_ATTRS_FULL =
+    R"({"Preview":{"Resolution":{"1":["640*480","1280*720","1920*1080"]}}})";
+const std::string TEST_SINK_ATTRS_LIMITED =
+    R"({"Preview":{"Resolution":{"1":["640*480","1280*720"]}}})";
+const int32_t TEST_REQUEST_WIDTH = 1280;
+const int32_t TEST_REQUEST_HEIGHT = 720;
+const int32_t TEST_EXPANDED_WIDTH = 1920;
+const int32_t TEST_EXPANDED_HEIGHT = 1080;
+const int32_t TEST_MID_EXPANDED_WIDTH = 1280;
+const int32_t TEST_MID_EXPANDED_HEIGHT = 720;
+const int32_t TEST_SNAPSHOT_WIDTH = 640;
+const int32_t TEST_SNAPSHOT_HEIGHT = 480;
 std::string TEST_EVENT_CMD_JSON = R"({
     "Type": "MESSAGE",
     "dhId": "camrea_0",
     "Command": "STATE_NOTIFY",
     "Value": {"EventType": 1, "EventResult": 1, "EventContent": "TestContent"}
 })";
+
+std::shared_ptr<DCCaptureInfo> BuildTestCaptureInfo(int32_t width, int32_t height, DCStreamType type)
+{
+    std::shared_ptr<DCCaptureInfo> captureInfo = std::make_shared<DCCaptureInfo>();
+    captureInfo->streamIds_.push_back(1);
+    captureInfo->width_ = width;
+    captureInfo->height_ = height;
+    captureInfo->stride_ = 1;
+    captureInfo->format_ = 1;
+    captureInfo->dataspace_ = 1;
+    captureInfo->encodeType_ = ENCODE_TYPE_H265;
+    captureInfo->isCapture_ = false;
+    captureInfo->type_ = type;
+    return captureInfo;
+}
+
+void ClearExpansionState(const std::string& devId)
+{
+    DCameraImageOffsetCropInfo::GetInstance().ClearImageOffsetCrop(devId);
+    DCameraSinkResolutionInfo::GetInstance().ClearResolutionList(devId);
+    DCameraSystemSwitchInfo::GetInstance().SetSystemSwitchFlagAndRotation(devId, false, 0);
+}
+
+// Presets the three expansion preconditions of contract Sec.4 T8: systemSwitch on, offset params
+// cached and the golden capability list L = ["640*480","1280*720","1920*1080"] (contract Sec.3).
+void PrepareExpansionContext(const std::string& devId, int32_t offsetX, int32_t offsetY)
+{
+    ClearExpansionState(devId);
+    (void)DCameraImageOffsetCropInfo::GetInstance().SetImageOffsetCrop(devId, offsetX, offsetY);
+    std::vector<std::pair<int32_t, int32_t>> resolutionList = {
+        {TEST_SNAPSHOT_WIDTH, TEST_SNAPSHOT_HEIGHT},
+        {TEST_REQUEST_WIDTH, TEST_REQUEST_HEIGHT},
+        {TEST_EXPANDED_WIDTH, TEST_EXPANDED_HEIGHT}};
+    (void)DCameraSinkResolutionInfo::GetInstance().SetResolutionList(devId, resolutionList);
+    (void)DCameraSystemSwitchInfo::GetInstance().SetSystemSwitchFlagAndRotation(devId, true, 0);
+}
 }
 
 void DCameraSourceDevTest::SetTokenID()
@@ -969,6 +1023,527 @@ HWTEST_F(DCameraSourceDevTest, dcamera_source_dev_test_process_hdf_trigger_004, 
     event.content_ = R"({"triggerFirstTokenId": 12345})";
     int32_t result = camDev_->ProcessHDFEvent(event);
     EXPECT_EQ(result, DCAMERA_OK);
+}
+
+/**
+ * @tc.name: dcamera_source_dev_config_offset_crop_001
+ * @tc.desc: Verify ConfigDistributedHardware with valid imageOffsetCrop (contract C-001 v2.0
+ *           vector P-1: {"offsetX":-20,"offsetY":0}) stores the 2-value final state (-20,0).
+ * @tc.type: FUNC
+ * @tc.require: Issue Number
+ */
+HWTEST_F(DCameraSourceDevTest, dcamera_source_dev_config_offset_crop_001, TestSize.Level1)
+{
+    DCameraImageOffsetCropInfo::GetInstance().ClearImageOffsetCrop(TEST_DEVICE_ID);
+    std::string key = KEY_ENABLE_INIT_PARAM;
+    std::string value = R"({"imageOffsetCrop":{"offsetX":-20,"offsetY":0}})";
+    int32_t ret = camDev_->ConfigDistributedHardware(TEST_DEVICE_ID, TEST_CAMERA_DH_ID_0, key, value);
+    EXPECT_EQ(DCAMERA_OK, ret);
+    DCameraImageOffsetCropItem item;
+    bool found = DCameraImageOffsetCropInfo::GetInstance().GetImageOffsetCrop(TEST_DEVICE_ID, item);
+    EXPECT_TRUE(found);
+    EXPECT_EQ(item.GetOffsetX(), -20);
+    EXPECT_EQ(item.GetOffsetY(), 0);
+    DCameraImageOffsetCropInfo::GetInstance().ClearImageOffsetCrop(TEST_DEVICE_ID);
+}
+
+/**
+ * @tc.name: dcamera_source_dev_config_offset_crop_002
+ * @tc.desc: Verify mixed payload (IMU fields + tokenId + imageOffsetCrop, contract v2.0 vector P-8):
+ *           IMU stores raw string, tokenId parsed, offset crop final state (25,10).
+ * @tc.type: FUNC
+ * @tc.require: Issue Number
+ */
+HWTEST_F(DCameraSourceDevTest, dcamera_source_dev_config_offset_crop_002, TestSize.Level1)
+{
+    DCameraImageOffsetCropInfo::GetInstance().ClearImageOffsetCrop(TEST_DEVICE_ID);
+    camDev_->enableFirstTokenId_ = 0;
+    std::string key = KEY_ENABLE_INIT_PARAM;
+    std::string value = R"({"extrinsic":[1,2,3,4,5,6,7,8,9,10,11,12,13,14,15,16],"intrin":[1,2,3,4],)"
+        R"("rollingShutterTime":1,"xmlGyroTimestampOffset":1,"tokenId":123,)"
+        R"("imageOffsetCrop":{"offsetX":25,"offsetY":10}})";
+    int32_t ret = camDev_->ConfigDistributedHardware(TEST_DEVICE_ID, TEST_CAMERA_DH_ID_0, key, value);
+    EXPECT_EQ(DCAMERA_OK, ret);
+    EXPECT_EQ(DCameraSrcImuSensor::GetInstance().GetInitParam(), value);
+    EXPECT_EQ(camDev_->enableFirstTokenId_, static_cast<uint32_t>(123));
+    DCameraImageOffsetCropItem item;
+    bool found = DCameraImageOffsetCropInfo::GetInstance().GetImageOffsetCrop(TEST_DEVICE_ID, item);
+    EXPECT_TRUE(found);
+    EXPECT_EQ(item.GetOffsetX(), 25);
+    EXPECT_EQ(item.GetOffsetY(), 10);
+    DCameraImageOffsetCropInfo::GetInstance().ClearImageOffsetCrop(TEST_DEVICE_ID);
+}
+
+/**
+ * @tc.name: dcamera_source_dev_config_offset_crop_003
+ * @tc.desc: Verify offset clamp (contract v2.0 vector P-2: -200 -> -100) and field-level tolerance
+ *           (contract v2.0 vector P-3: offsetX type error -> default 0, offsetY 5 kept).
+ * @tc.type: FUNC
+ * @tc.require: Issue Number
+ */
+HWTEST_F(DCameraSourceDevTest, dcamera_source_dev_config_offset_crop_003, TestSize.Level1)
+{
+    DCameraImageOffsetCropInfo::GetInstance().ClearImageOffsetCrop(TEST_DEVICE_ID);
+    std::string key = KEY_ENABLE_INIT_PARAM;
+    std::string valueClamp = R"({"imageOffsetCrop":{"offsetX":-200}})";
+    int32_t ret = camDev_->ConfigDistributedHardware(TEST_DEVICE_ID, TEST_CAMERA_DH_ID_0, key, valueClamp);
+    EXPECT_EQ(DCAMERA_OK, ret);
+    DCameraImageOffsetCropItem item;
+    bool found = DCameraImageOffsetCropInfo::GetInstance().GetImageOffsetCrop(TEST_DEVICE_ID, item);
+    EXPECT_TRUE(found);
+    EXPECT_EQ(item.GetOffsetX(), -100);
+    EXPECT_EQ(item.GetOffsetY(), 0);
+
+    DCameraImageOffsetCropInfo::GetInstance().ClearImageOffsetCrop(TEST_DEVICE_ID);
+    std::string valueTypeError = R"({"imageOffsetCrop":{"offsetX":"abc","offsetY":5}})";
+    ret = camDev_->ConfigDistributedHardware(TEST_DEVICE_ID, TEST_CAMERA_DH_ID_0, key, valueTypeError);
+    EXPECT_EQ(DCAMERA_OK, ret);
+    found = DCameraImageOffsetCropInfo::GetInstance().GetImageOffsetCrop(TEST_DEVICE_ID, item);
+    EXPECT_TRUE(found);
+    EXPECT_EQ(item.GetOffsetX(), 0);
+    EXPECT_EQ(item.GetOffsetY(), 5);
+    DCameraImageOffsetCropInfo::GetInstance().ClearImageOffsetCrop(TEST_DEVICE_ID);
+}
+
+/**
+ * @tc.name: dcamera_source_dev_config_offset_crop_004
+ * @tc.desc: Verify deprecated ratio fields are silently ignored (contract v2.0 vector P-4 /
+ *           AC-4.4): cropWidthRatio/cropHeightRatio present -> ignored (INFO once), only
+ *           offsetX stored, final state (-20,0).
+ * @tc.type: FUNC
+ * @tc.require: Issue Number
+ */
+HWTEST_F(DCameraSourceDevTest, dcamera_source_dev_config_offset_crop_004, TestSize.Level1)
+{
+    DCameraImageOffsetCropInfo::GetInstance().ClearImageOffsetCrop(TEST_DEVICE_ID);
+    std::string key = KEY_ENABLE_INIT_PARAM;
+    std::string value = R"({"imageOffsetCrop":{"cropWidthRatio":80,"cropHeightRatio":80,"offsetX":-20}})";
+    int32_t ret = camDev_->ConfigDistributedHardware(TEST_DEVICE_ID, TEST_CAMERA_DH_ID_0, key, value);
+    EXPECT_EQ(DCAMERA_OK, ret);
+    DCameraImageOffsetCropItem item;
+    bool found = DCameraImageOffsetCropInfo::GetInstance().GetImageOffsetCrop(TEST_DEVICE_ID, item);
+    EXPECT_TRUE(found);
+    EXPECT_EQ(item.GetOffsetX(), -20);
+    EXPECT_EQ(item.GetOffsetY(), 0);
+    DCameraImageOffsetCropInfo::GetInstance().ClearImageOffsetCrop(TEST_DEVICE_ID);
+}
+
+/**
+ * @tc.name: dcamera_source_dev_config_offset_crop_005
+ * @tc.desc: Verify imageOffsetCrop of non-object type (contract vector P-5: []) is ignored, not stored.
+ * @tc.type: FUNC
+ * @tc.require: Issue Number
+ */
+HWTEST_F(DCameraSourceDevTest, dcamera_source_dev_config_offset_crop_005, TestSize.Level1)
+{
+    DCameraImageOffsetCropInfo::GetInstance().ClearImageOffsetCrop(TEST_DEVICE_ID);
+    std::string key = KEY_ENABLE_INIT_PARAM;
+    std::string value = R"({"imageOffsetCrop":[]})";
+    int32_t ret = camDev_->ConfigDistributedHardware(TEST_DEVICE_ID, TEST_CAMERA_DH_ID_0, key, value);
+    EXPECT_EQ(DCAMERA_OK, ret);
+    DCameraImageOffsetCropItem item;
+    bool found = DCameraImageOffsetCropInfo::GetInstance().GetImageOffsetCrop(TEST_DEVICE_ID, item);
+    EXPECT_FALSE(found);
+}
+
+/**
+ * @tc.name: dcamera_source_dev_config_offset_crop_006
+ * @tc.desc: Verify malformed top-level JSON (contract vector P-6: "{bad"): OK returned, nothing stored,
+ *           IMU SetInitParam still receives raw string.
+ * @tc.type: FUNC
+ * @tc.require: Issue Number
+ */
+HWTEST_F(DCameraSourceDevTest, dcamera_source_dev_config_offset_crop_006, TestSize.Level1)
+{
+    DCameraImageOffsetCropInfo::GetInstance().ClearImageOffsetCrop(TEST_DEVICE_ID);
+    std::string key = KEY_ENABLE_INIT_PARAM;
+    std::string value = "{bad";
+    int32_t ret = camDev_->ConfigDistributedHardware(TEST_DEVICE_ID, TEST_CAMERA_DH_ID_0, key, value);
+    EXPECT_EQ(DCAMERA_OK, ret);
+    DCameraImageOffsetCropItem item;
+    bool found = DCameraImageOffsetCropInfo::GetInstance().GetImageOffsetCrop(TEST_DEVICE_ID, item);
+    EXPECT_FALSE(found);
+    EXPECT_EQ(DCameraSrcImuSensor::GetInstance().GetInitParam(), value);
+}
+
+/**
+ * @tc.name: dcamera_source_dev_config_offset_crop_007
+ * @tc.desc: Verify empty object (contract v2.0 vector P-7: {} -> (0,0)) and partial-missing fields
+ *           ({"offsetX":-20} -> (-20,0), rest default).
+ * @tc.type: FUNC
+ * @tc.require: Issue Number
+ */
+HWTEST_F(DCameraSourceDevTest, dcamera_source_dev_config_offset_crop_007, TestSize.Level1)
+{
+    DCameraImageOffsetCropInfo::GetInstance().ClearImageOffsetCrop(TEST_DEVICE_ID);
+    std::string key = KEY_ENABLE_INIT_PARAM;
+    std::string valueEmpty = R"({"imageOffsetCrop":{}})";
+    int32_t ret = camDev_->ConfigDistributedHardware(TEST_DEVICE_ID, TEST_CAMERA_DH_ID_0, key, valueEmpty);
+    EXPECT_EQ(DCAMERA_OK, ret);
+    DCameraImageOffsetCropItem item;
+    bool found = DCameraImageOffsetCropInfo::GetInstance().GetImageOffsetCrop(TEST_DEVICE_ID, item);
+    EXPECT_TRUE(found);
+    EXPECT_EQ(item.GetOffsetX(), 0);
+    EXPECT_EQ(item.GetOffsetY(), 0);
+
+    DCameraImageOffsetCropInfo::GetInstance().ClearImageOffsetCrop(TEST_DEVICE_ID);
+    std::string valuePartial = R"({"imageOffsetCrop":{"offsetX":-20}})";
+    ret = camDev_->ConfigDistributedHardware(TEST_DEVICE_ID, TEST_CAMERA_DH_ID_0, key, valuePartial);
+    EXPECT_EQ(DCAMERA_OK, ret);
+    found = DCameraImageOffsetCropInfo::GetInstance().GetImageOffsetCrop(TEST_DEVICE_ID, item);
+    EXPECT_TRUE(found);
+    EXPECT_EQ(item.GetOffsetX(), -20);
+    EXPECT_EQ(item.GetOffsetY(), 0);
+    DCameraImageOffsetCropInfo::GetInstance().ClearImageOffsetCrop(TEST_DEVICE_ID);
+}
+
+/**
+ * @tc.name: dcamera_source_dev_config_offset_crop_008
+ * @tc.desc: Verify enable-phase parameter lifecycle (review #984): CloseCamera keeps the stored
+ *           imageOffsetCrop and the cached sink resolution list with unchanged values (params
+ *           survive camera close/open), and only the UnRegister entry clears both singletons.
+ * @tc.type: FUNC
+ * @tc.require: Issue Number
+ */
+HWTEST_F(DCameraSourceDevTest, dcamera_source_dev_config_offset_crop_008, TestSize.Level1)
+{
+    ClearExpansionState(TEST_DEVICE_ID);
+    std::string key = KEY_ENABLE_INIT_PARAM;
+    std::string value = R"({"imageOffsetCrop":{"offsetX":-20,"offsetY":0}})";
+    int32_t ret = camDev_->ConfigDistributedHardware(TEST_DEVICE_ID, TEST_CAMERA_DH_ID_0, key, value);
+    EXPECT_EQ(DCAMERA_OK, ret);
+    std::vector<std::pair<int32_t, int32_t>> resolutionList = {
+        {TEST_SNAPSHOT_WIDTH, TEST_SNAPSHOT_HEIGHT}};
+    (void)DCameraSinkResolutionInfo::GetInstance().SetResolutionList(TEST_DEVICE_ID, resolutionList);
+    DCameraImageOffsetCropItem item;
+    EXPECT_TRUE(DCameraImageOffsetCropInfo::GetInstance().GetImageOffsetCrop(TEST_DEVICE_ID, item));
+    std::vector<std::pair<int32_t, int32_t>> cachedList;
+    EXPECT_TRUE(DCameraSinkResolutionInfo::GetInstance().GetResolutionList(TEST_DEVICE_ID, cachedList));
+
+    camDev_->input_ = std::make_shared<MockDCameraSourceInput>();
+    ret = camDev_->CloseCamera();
+    EXPECT_EQ(DCAMERA_OK, ret);
+    // Enable-phase params survive CloseCamera: both singletons still hit with unchanged values.
+    EXPECT_TRUE(DCameraImageOffsetCropInfo::GetInstance().GetImageOffsetCrop(TEST_DEVICE_ID, item));
+    EXPECT_EQ(item.GetOffsetX(), -20);
+    EXPECT_EQ(item.GetOffsetY(), 0);
+    EXPECT_TRUE(DCameraSinkResolutionInfo::GetInstance().GetResolutionList(TEST_DEVICE_ID, cachedList));
+    EXPECT_EQ(cachedList, resolutionList);
+
+    // UnRegister(param) entry is the convergence point of all four states' DoUnregisterTask:
+    // it is the only cleanup point of the enable-phase params kept across close/open.
+    camDev_->InitDCameraSourceDev();
+    std::shared_ptr<DCameraRegistParam> param = std::make_shared<DCameraRegistParam>(
+        TEST_DEVICE_ID, TEST_CAMERA_DH_ID_0, TEST_REQID, TEST_SINK_ATTRS, TEST_SRC_ATTRS);
+    ret = camDev_->UnRegister(param);
+    EXPECT_EQ(DCAMERA_BAD_OPERATE, ret);  // no HDI provider in UT env, clearing happens at entry
+    EXPECT_FALSE(DCameraImageOffsetCropInfo::GetInstance().GetImageOffsetCrop(TEST_DEVICE_ID, item));
+    EXPECT_FALSE(DCameraSinkResolutionInfo::GetInstance().GetResolutionList(TEST_DEVICE_ID, cachedList));
+    ClearExpansionState(TEST_DEVICE_ID);
+}
+
+/**
+ * @tc.name: dcamera_source_dev_config_offset_crop_009
+ * @tc.desc: Verify per-devId isolation (AC-5.3): device A with imageOffsetCrop stored (2-value
+ *           final state), device B without the field not stored, A unaffected.
+ * @tc.type: FUNC
+ * @tc.require: Issue Number
+ */
+HWTEST_F(DCameraSourceDevTest, dcamera_source_dev_config_offset_crop_009, TestSize.Level1)
+{
+    DCameraImageOffsetCropInfo::GetInstance().ClearImageOffsetCrop(TEST_DEVICE_ID);
+    DCameraImageOffsetCropInfo::GetInstance().ClearImageOffsetCrop(TEST_DEVICE_ID_B);
+    std::string key = KEY_ENABLE_INIT_PARAM;
+    std::string valueA = R"({"imageOffsetCrop":{"offsetX":-20,"offsetY":0}})";
+    int32_t ret = camDev_->ConfigDistributedHardware(TEST_DEVICE_ID, TEST_CAMERA_DH_ID_0, key, valueA);
+    EXPECT_EQ(DCAMERA_OK, ret);
+
+    std::shared_ptr<DCameraSourceDev> camDevB =
+        std::make_shared<DCameraSourceDev>(TEST_DEVICE_ID_B, TEST_CAMERA_DH_ID_0, stateListener_);
+    std::string valueB = R"({"tokenId":123})";
+    ret = camDevB->ConfigDistributedHardware(TEST_DEVICE_ID_B, TEST_CAMERA_DH_ID_0, key, valueB);
+    EXPECT_EQ(DCAMERA_OK, ret);
+
+    DCameraImageOffsetCropItem item;
+    EXPECT_TRUE(DCameraImageOffsetCropInfo::GetInstance().GetImageOffsetCrop(TEST_DEVICE_ID, item));
+    EXPECT_EQ(item.GetOffsetX(), -20);
+    EXPECT_EQ(item.GetOffsetY(), 0);
+    EXPECT_FALSE(DCameraImageOffsetCropInfo::GetInstance().GetImageOffsetCrop(TEST_DEVICE_ID_B, item));
+    DCameraImageOffsetCropInfo::GetInstance().ClearImageOffsetCrop(TEST_DEVICE_ID);
+    camDevB = nullptr;
+}
+
+/**
+ * @tc.name: expand_resolution_001
+ * @tc.desc: Contract Sec.3 S-1 via the StartCapture funnel: Register-side attrs parsing caches the
+ *           capability list, then target 1280x720 with offsetX -20 (ideal 1792x720 unavailable)
+ *           is rewritten to the minimal satisfying pair 1920x1080 before the input_ fork.
+ * @tc.type: FUNC
+ * @tc.require: Issue Number
+ */
+HWTEST_F(DCameraSourceDevTest, expand_resolution_001, TestSize.Level1)
+{
+    ClearExpansionState(TEST_DEVICE_ID);
+    camDev_->ParseSinkResolutions(TEST_DEVICE_ID, TEST_SINK_ATTRS_FULL);
+    std::vector<std::pair<int32_t, int32_t>> cachedList;
+    ASSERT_TRUE(DCameraSinkResolutionInfo::GetInstance().GetResolutionList(TEST_DEVICE_ID, cachedList));
+    ASSERT_EQ(cachedList.size(), static_cast<size_t>(3));
+    (void)DCameraImageOffsetCropInfo::GetInstance().SetImageOffsetCrop(TEST_DEVICE_ID, -20, 0);
+    (void)DCameraSystemSwitchInfo::GetInstance().SetSystemSwitchFlagAndRotation(TEST_DEVICE_ID, true, 0);
+
+    std::vector<std::shared_ptr<DCCaptureInfo>> captureInfos;
+    captureInfos.push_back(BuildTestCaptureInfo(TEST_REQUEST_WIDTH, TEST_REQUEST_HEIGHT, CONTINUOUS_FRAME));
+    camDev_->input_ = std::make_shared<MockDCameraSourceInput>();
+    // MockDCameraSourceInput::StartCapture returns BAD_OPERATE; the expansion under test happens
+    // before that fork, so the rewrite is observable on captureInfos regardless of the return.
+    (void)camDev_->StartCapture(captureInfos);
+    EXPECT_EQ(captureInfos[0]->width_, TEST_EXPANDED_WIDTH);
+    EXPECT_EQ(captureInfos[0]->height_, TEST_EXPANDED_HEIGHT);
+    ClearExpansionState(TEST_DEVICE_ID);
+}
+
+/**
+ * @tc.name: expand_resolution_002
+ * @tc.desc: Contract Sec.3 S-2: target 1280x720 with offsetX +20 (right shift mirror of S-1)
+ *           is rewritten to 1920x1080.
+ * @tc.type: FUNC
+ * @tc.require: Issue Number
+ */
+HWTEST_F(DCameraSourceDevTest, expand_resolution_002, TestSize.Level1)
+{
+    PrepareExpansionContext(TEST_DEVICE_ID, 20, 0);
+    std::shared_ptr<DCCaptureInfo> captureInfo =
+        BuildTestCaptureInfo(TEST_REQUEST_WIDTH, TEST_REQUEST_HEIGHT, CONTINUOUS_FRAME);
+    camDev_->ExpandCaptureResolution(captureInfo);
+    EXPECT_EQ(captureInfo->width_, TEST_EXPANDED_WIDTH);
+    EXPECT_EQ(captureInfo->height_, TEST_EXPANDED_HEIGHT);
+    ClearExpansionState(TEST_DEVICE_ID);
+}
+
+/**
+ * @tc.name: expand_resolution_003
+ * @tc.desc: Contract Sec.3 S-3: target 1280x720 with offsetY -10 (vertical up shift, ideal
+ *           1280x864) is rewritten to 1920x1080.
+ * @tc.type: FUNC
+ * @tc.require: Issue Number
+ */
+HWTEST_F(DCameraSourceDevTest, expand_resolution_003, TestSize.Level1)
+{
+    PrepareExpansionContext(TEST_DEVICE_ID, 0, -10);
+    std::shared_ptr<DCCaptureInfo> captureInfo =
+        BuildTestCaptureInfo(TEST_REQUEST_WIDTH, TEST_REQUEST_HEIGHT, CONTINUOUS_FRAME);
+    camDev_->ExpandCaptureResolution(captureInfo);
+    EXPECT_EQ(captureInfo->width_, TEST_EXPANDED_WIDTH);
+    EXPECT_EQ(captureInfo->height_, TEST_EXPANDED_HEIGHT);
+    ClearExpansionState(TEST_DEVICE_ID);
+}
+
+/**
+ * @tc.name: expand_resolution_004
+ * @tc.desc: Contract Sec.3 S-4: target 1920x1080 with offsetX -20 (ideal 2688x1080 beyond sink
+ *           capability) degrades via b) to the target itself -> request stays 1920x1080
+ *           unchanged (offset discounted to 0, WARN path).
+ * @tc.type: FUNC
+ * @tc.require: Issue Number
+ */
+HWTEST_F(DCameraSourceDevTest, expand_resolution_004, TestSize.Level1)
+{
+    PrepareExpansionContext(TEST_DEVICE_ID, -20, 0);
+    std::shared_ptr<DCCaptureInfo> captureInfo =
+        BuildTestCaptureInfo(TEST_EXPANDED_WIDTH, TEST_EXPANDED_HEIGHT, CONTINUOUS_FRAME);
+    camDev_->ExpandCaptureResolution(captureInfo);
+    EXPECT_EQ(captureInfo->width_, TEST_EXPANDED_WIDTH);
+    EXPECT_EQ(captureInfo->height_, TEST_EXPANDED_HEIGHT);
+    ClearExpansionState(TEST_DEVICE_ID);
+}
+
+/**
+ * @tc.name: expand_resolution_005
+ * @tc.desc: Contract Sec.3 S-5: target 1280x720 with offsetX -60 (ideal 2816x720 beyond sink
+ *           capability) degrades via b) to the maximal pair satisfying the target -> request
+ *           rewritten to 1920x1080 (offset will be discounted by data-plane clamp).
+ * @tc.type: FUNC
+ * @tc.require: Issue Number
+ */
+HWTEST_F(DCameraSourceDevTest, expand_resolution_005, TestSize.Level1)
+{
+    PrepareExpansionContext(TEST_DEVICE_ID, -60, 0);
+    std::shared_ptr<DCCaptureInfo> captureInfo =
+        BuildTestCaptureInfo(TEST_REQUEST_WIDTH, TEST_REQUEST_HEIGHT, CONTINUOUS_FRAME);
+    camDev_->ExpandCaptureResolution(captureInfo);
+    EXPECT_EQ(captureInfo->width_, TEST_EXPANDED_WIDTH);
+    EXPECT_EQ(captureInfo->height_, TEST_EXPANDED_HEIGHT);
+    ClearExpansionState(TEST_DEVICE_ID);
+}
+
+/**
+ * @tc.name: expand_resolution_006
+ * @tc.desc: Contract Sec.3 S-6 (no params cached -> default path, request untouched) and S-7
+ *           (limited list ["640*480","1280*720"]: ideal 1792x720 unsatisfiable and b) only
+ *           reaches the target itself -> params take no effect, request untouched, WARN path).
+ * @tc.type: FUNC
+ * @tc.require: Issue Number
+ */
+HWTEST_F(DCameraSourceDevTest, expand_resolution_006, TestSize.Level1)
+{
+    // S-6: switch on + list cached but no imageOffsetCrop params -> keep request as-is
+    ClearExpansionState(TEST_DEVICE_ID);
+    std::vector<std::pair<int32_t, int32_t>> fullList = {
+        {TEST_SNAPSHOT_WIDTH, TEST_SNAPSHOT_HEIGHT},
+        {TEST_REQUEST_WIDTH, TEST_REQUEST_HEIGHT},
+        {TEST_EXPANDED_WIDTH, TEST_EXPANDED_HEIGHT}};
+    (void)DCameraSinkResolutionInfo::GetInstance().SetResolutionList(TEST_DEVICE_ID, fullList);
+    (void)DCameraSystemSwitchInfo::GetInstance().SetSystemSwitchFlagAndRotation(TEST_DEVICE_ID, true, 0);
+    std::shared_ptr<DCCaptureInfo> captureInfo =
+        BuildTestCaptureInfo(TEST_REQUEST_WIDTH, TEST_REQUEST_HEIGHT, CONTINUOUS_FRAME);
+    camDev_->ExpandCaptureResolution(captureInfo);
+    EXPECT_EQ(captureInfo->width_, TEST_REQUEST_WIDTH);
+    EXPECT_EQ(captureInfo->height_, TEST_REQUEST_HEIGHT);
+
+    // S-7: params present but limited list (parsed from attrs) -> degrade, request stays 1280x720
+    (void)DCameraImageOffsetCropInfo::GetInstance().SetImageOffsetCrop(TEST_DEVICE_ID, -20, 0);
+    camDev_->ParseSinkResolutions(TEST_DEVICE_ID, TEST_SINK_ATTRS_LIMITED);
+    std::vector<std::pair<int32_t, int32_t>> limitedList;
+    ASSERT_TRUE(DCameraSinkResolutionInfo::GetInstance().GetResolutionList(TEST_DEVICE_ID, limitedList));
+    ASSERT_EQ(limitedList.size(), static_cast<size_t>(2));
+    std::shared_ptr<DCCaptureInfo> captureInfoLimited =
+        BuildTestCaptureInfo(TEST_REQUEST_WIDTH, TEST_REQUEST_HEIGHT, CONTINUOUS_FRAME);
+    camDev_->ExpandCaptureResolution(captureInfoLimited);
+    EXPECT_EQ(captureInfoLimited->width_, TEST_REQUEST_WIDTH);
+    EXPECT_EQ(captureInfoLimited->height_, TEST_REQUEST_HEIGHT);
+    ClearExpansionState(TEST_DEVICE_ID);
+}
+
+/**
+ * @tc.name: expand_resolution_007
+ * @tc.desc: AC-3.4 (capability list missing -> degrade c, request untouched) and AC-6.3
+ *           (dual devId isolation: device B caches its own list and expands normally while
+ *           device A stays list-missing and untouched).
+ * @tc.type: FUNC
+ * @tc.require: Issue Number
+ */
+HWTEST_F(DCameraSourceDevTest, expand_resolution_007, TestSize.Level1)
+{
+    ClearExpansionState(TEST_DEVICE_ID);
+    ClearExpansionState(TEST_DEVICE_ID_B);
+    // Device A: params + switch on, but no resolution list cached -> degrade c
+    (void)DCameraImageOffsetCropInfo::GetInstance().SetImageOffsetCrop(TEST_DEVICE_ID, -20, 0);
+    (void)DCameraSystemSwitchInfo::GetInstance().SetSystemSwitchFlagAndRotation(TEST_DEVICE_ID, true, 0);
+    std::shared_ptr<DCCaptureInfo> captureInfoA =
+        BuildTestCaptureInfo(TEST_REQUEST_WIDTH, TEST_REQUEST_HEIGHT, CONTINUOUS_FRAME);
+    camDev_->ExpandCaptureResolution(captureInfoA);
+    EXPECT_EQ(captureInfoA->width_, TEST_REQUEST_WIDTH);
+    EXPECT_EQ(captureInfoA->height_, TEST_REQUEST_HEIGHT);
+    std::vector<std::pair<int32_t, int32_t>> listA;
+    EXPECT_FALSE(DCameraSinkResolutionInfo::GetInstance().GetResolutionList(TEST_DEVICE_ID, listA));
+
+    // Device B: own devId caches the full list and expands; A remains list-missing (isolation)
+    std::shared_ptr<DCameraSourceDev> camDevB =
+        std::make_shared<DCameraSourceDev>(TEST_DEVICE_ID_B, TEST_CAMERA_DH_ID_0, stateListener_);
+    camDevB->ParseSinkResolutions(TEST_DEVICE_ID_B, TEST_SINK_ATTRS_FULL);
+    (void)DCameraImageOffsetCropInfo::GetInstance().SetImageOffsetCrop(TEST_DEVICE_ID_B, -20, 0);
+    (void)DCameraSystemSwitchInfo::GetInstance().SetSystemSwitchFlagAndRotation(TEST_DEVICE_ID_B, true, 0);
+    std::shared_ptr<DCCaptureInfo> captureInfoB =
+        BuildTestCaptureInfo(TEST_REQUEST_WIDTH, TEST_REQUEST_HEIGHT, CONTINUOUS_FRAME);
+    camDevB->ExpandCaptureResolution(captureInfoB);
+    EXPECT_EQ(captureInfoB->width_, TEST_EXPANDED_WIDTH);
+    EXPECT_EQ(captureInfoB->height_, TEST_EXPANDED_HEIGHT);
+    EXPECT_FALSE(DCameraSinkResolutionInfo::GetInstance().GetResolutionList(TEST_DEVICE_ID, listA));
+    ClearExpansionState(TEST_DEVICE_ID);
+    ClearExpansionState(TEST_DEVICE_ID_B);
+    camDevB = nullptr;
+}
+
+/**
+ * @tc.name: expand_resolution_008
+ * @tc.desc: AC-4.3: systemSwitch off with params and capability list both cached -> the funnel
+ *           performs no expansion, request stays 1280x720 (current-network behavior zero change).
+ * @tc.type: FUNC
+ * @tc.require: Issue Number
+ */
+HWTEST_F(DCameraSourceDevTest, expand_resolution_008, TestSize.Level1)
+{
+    ClearExpansionState(TEST_DEVICE_ID);
+    (void)DCameraImageOffsetCropInfo::GetInstance().SetImageOffsetCrop(TEST_DEVICE_ID, -20, 0);
+    std::vector<std::pair<int32_t, int32_t>> fullList = {
+        {TEST_SNAPSHOT_WIDTH, TEST_SNAPSHOT_HEIGHT},
+        {TEST_REQUEST_WIDTH, TEST_REQUEST_HEIGHT},
+        {TEST_EXPANDED_WIDTH, TEST_EXPANDED_HEIGHT}};
+    (void)DCameraSinkResolutionInfo::GetInstance().SetResolutionList(TEST_DEVICE_ID, fullList);
+    // systemSwitch deliberately left false (ClearExpansionState reset it)
+
+    std::vector<std::shared_ptr<DCCaptureInfo>> captureInfos;
+    captureInfos.push_back(BuildTestCaptureInfo(TEST_REQUEST_WIDTH, TEST_REQUEST_HEIGHT, CONTINUOUS_FRAME));
+    camDev_->input_ = std::make_shared<MockDCameraSourceInput>();
+    (void)camDev_->StartCapture(captureInfos);
+    EXPECT_EQ(captureInfos[0]->width_, TEST_REQUEST_WIDTH);
+    EXPECT_EQ(captureInfos[0]->height_, TEST_REQUEST_HEIGHT);
+    ClearExpansionState(TEST_DEVICE_ID);
+}
+
+/**
+ * @tc.name: expand_resolution_009
+ * @tc.desc: AC-6.2: one StartCapture call with multiple streams expands each CONTINUOUS_FRAME
+ *           stream against its own target (1280x720 -> 1920x1080 per S-1; 640x480 with offsetX
+ *           -20 -> ideal 896x480 -> minimal satisfying pair 1280x720), while the SNAPSHOT_FRAME
+ *           stream is never touched.
+ * @tc.type: FUNC
+ * @tc.require: Issue Number
+ */
+HWTEST_F(DCameraSourceDevTest, expand_resolution_009, TestSize.Level1)
+{
+    PrepareExpansionContext(TEST_DEVICE_ID, -20, 0);
+    std::vector<std::shared_ptr<DCCaptureInfo>> captureInfos;
+    captureInfos.push_back(BuildTestCaptureInfo(TEST_REQUEST_WIDTH, TEST_REQUEST_HEIGHT, CONTINUOUS_FRAME));
+    captureInfos.push_back(BuildTestCaptureInfo(TEST_SNAPSHOT_WIDTH, TEST_SNAPSHOT_HEIGHT, CONTINUOUS_FRAME));
+    captureInfos.push_back(BuildTestCaptureInfo(TEST_EXPANDED_WIDTH, TEST_EXPANDED_HEIGHT, SNAPSHOT_FRAME));
+    camDev_->input_ = std::make_shared<MockDCameraSourceInput>();
+    (void)camDev_->StartCapture(captureInfos);
+    EXPECT_EQ(captureInfos[0]->width_, TEST_EXPANDED_WIDTH);
+    EXPECT_EQ(captureInfos[0]->height_, TEST_EXPANDED_HEIGHT);
+    EXPECT_EQ(captureInfos[1]->width_, TEST_MID_EXPANDED_WIDTH);
+    EXPECT_EQ(captureInfos[1]->height_, TEST_MID_EXPANDED_HEIGHT);
+    EXPECT_EQ(captureInfos[2]->width_, TEST_EXPANDED_WIDTH);
+    EXPECT_EQ(captureInfos[2]->height_, TEST_EXPANDED_HEIGHT);
+    ClearExpansionState(TEST_DEVICE_ID);
+}
+
+/**
+ * @tc.name: expand_resolution_010
+ * @tc.desc: AC-6.4 (D-13 freeze-at-StartCapture): systemSwitch set AFTER a StartCapture call does
+ *           not retroactively rewrite that call's request; the next StartCapture (switch now on,
+ *           decision re-taken at its own time point) expands normally.
+ * @tc.type: FUNC
+ * @tc.require: Issue Number
+ */
+HWTEST_F(DCameraSourceDevTest, expand_resolution_010, TestSize.Level1)
+{
+    ClearExpansionState(TEST_DEVICE_ID);
+    (void)DCameraImageOffsetCropInfo::GetInstance().SetImageOffsetCrop(TEST_DEVICE_ID, -20, 0);
+    std::vector<std::pair<int32_t, int32_t>> fullList = {
+        {TEST_SNAPSHOT_WIDTH, TEST_SNAPSHOT_HEIGHT},
+        {TEST_REQUEST_WIDTH, TEST_REQUEST_HEIGHT},
+        {TEST_EXPANDED_WIDTH, TEST_EXPANDED_HEIGHT}};
+    (void)DCameraSinkResolutionInfo::GetInstance().SetResolutionList(TEST_DEVICE_ID, fullList);
+    camDev_->input_ = std::make_shared<MockDCameraSourceInput>();
+
+    // StartCapture while systemSwitch is still false -> decision frozen as no-expansion
+    std::vector<std::shared_ptr<DCCaptureInfo>> captureInfos;
+    captureInfos.push_back(BuildTestCaptureInfo(TEST_REQUEST_WIDTH, TEST_REQUEST_HEIGHT, CONTINUOUS_FRAME));
+    (void)camDev_->StartCapture(captureInfos);
+    EXPECT_EQ(captureInfos[0]->width_, TEST_REQUEST_WIDTH);
+    // Switch flipped afterwards: the completed call is NOT retroactively rewritten
+    (void)DCameraSystemSwitchInfo::GetInstance().SetSystemSwitchFlagAndRotation(TEST_DEVICE_ID, true, 0);
+    EXPECT_EQ(captureInfos[0]->width_, TEST_REQUEST_WIDTH);
+    EXPECT_EQ(captureInfos[0]->height_, TEST_REQUEST_HEIGHT);
+
+    // Next StartCapture takes the decision at its own time point -> expands
+    std::vector<std::shared_ptr<DCCaptureInfo>> nextCaptureInfos;
+    nextCaptureInfos.push_back(BuildTestCaptureInfo(TEST_REQUEST_WIDTH, TEST_REQUEST_HEIGHT, CONTINUOUS_FRAME));
+    (void)camDev_->StartCapture(nextCaptureInfos);
+    EXPECT_EQ(nextCaptureInfos[0]->width_, TEST_EXPANDED_WIDTH);
+    EXPECT_EQ(nextCaptureInfos[0]->height_, TEST_EXPANDED_HEIGHT);
+    ClearExpansionState(TEST_DEVICE_ID);
 }
 } // namespace DistributedHardware
 } // namespace OHOS

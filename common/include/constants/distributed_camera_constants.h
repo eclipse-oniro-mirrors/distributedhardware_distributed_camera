@@ -133,6 +133,12 @@ constexpr const char *KEY_TRIGGER_FIRST_TOKENID = "triggerFirstTokenId";
 constexpr const char *KEY_TRIGGER_FIRST_USERID = "triggerFirstUserId";
 constexpr const char *KEY_ENABLE_INIT_PARAM = "enable_init_params";
 constexpr const char *KEY_TOKEN_ID = "tokenId";
+constexpr const char *KEY_IMAGE_OFFSET_CROP = "imageOffsetCrop";
+constexpr const char *KEY_OFFSET_X = "offsetX";
+constexpr const char *KEY_OFFSET_Y = "offsetY";
+constexpr int32_t IMAGE_OFFSET_PERCENT_MIN = -100;
+constexpr int32_t IMAGE_OFFSET_PERCENT_MAX = 100;
+constexpr int32_t OFFSET_PERCENT_DEFAULT = 0;
 
 const int32_t RESOLUTION_MAX_WIDTH_SNAPSHOT = 4096;
 const int32_t RESOLUTION_MAX_HEIGHT_SNAPSHOT = 3072;

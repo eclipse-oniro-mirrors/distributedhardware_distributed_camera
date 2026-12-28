@@ -180,6 +180,191 @@ void ScaleConvertProcess::CropConvert(ImageUnitInfo& sourceConfig, ImageUnitInfo
            sourceConfig.width, sourceConfig.height, crop_width, crop_height, offsetX, offsetY);
 }
 
+void ScaleConvertProcess::CropByOffset(ImageUnitInfo& sourceConfig, ImageUnitInfo& targetConfig)
+{
+    const int32_t srcWidth = sourceConfig.width;
+    const int32_t srcHeight = sourceConfig.height;
+    if (sourceConfig.imgData == nullptr || srcWidth <= 0 || srcHeight <= 0) {
+        DHLOGE("CropByOffset: invalid source image %{public}dx%{public}d, skip crop.", srcWidth, srcHeight);
+        return;
+    }
+
+    int32_t left = 0;
+    int32_t top = 0;
+    int32_t cropWidth = 0;
+    int32_t cropHeight = 0;
+    if (!CalcOffsetCropWindow(srcWidth, srcHeight, left, top, cropWidth, cropHeight)) {
+        return;
+    }
+
+    // Row copy with the same strides and in-place sourceConfig rewrite as the CropConvert skeleton
+    // (Y stride = srcWidth, U/V stride = srcWidth / 2). CropConvert itself cannot be delegated to:
+    // its crop offsets are hard-coded centered inside its body, so the copy is done here with the
+    // computed (left, top). One crop buffer, allocated exactly as the existing Crop path does.
+    const size_t ySize = static_cast<size_t>(cropWidth) * cropHeight;
+    const size_t uvSize = static_cast<size_t>(cropWidth / Y2UV_RATIO) * (cropHeight / Y2UV_RATIO);
+    const size_t totalSize = ySize * YUV_BYTES_PER_PIXEL / Y2UV_RATIO;
+    std::shared_ptr<DataBuffer> cropBuf = std::make_shared<DataBuffer>(totalSize);
+    if (cropBuf->Data() == nullptr) {
+        DHLOGE("CropByOffset: crop buffer allocation failed.");
+        return;
+    }
+    uint8_t *dstY = cropBuf->Data();
+    uint8_t *dstU = dstY + ySize;
+    uint8_t *dstV = dstU + uvSize;
+    if (!CopyCropPlanesByOffset(sourceConfig, dstY, dstU, dstV, left, top, cropWidth, cropHeight)) {
+        return;
+    }
+    sourceConfig.imgData = cropBuf;
+    sourceConfig.width = cropWidth;
+    sourceConfig.height = cropHeight;
+    sourceConfig.alignedWidth = cropWidth;
+    sourceConfig.alignedHeight = cropHeight;
+    sourceConfig.chromaOffset = ySize;
+    sourceConfig.imgSize = cropBuf->Size();
+}
+
+bool ScaleConvertProcess::CalcOffsetCropWindow(int32_t srcWidth, int32_t srcHeight, int32_t& left,
+    int32_t& top, int32_t& cropWidth, int32_t& cropHeight)
+{
+    constexpr int32_t PERCENT_BASE = 100;
+    constexpr int32_t HALF_DIVISOR = 2;
+    constexpr int32_t EVEN_ALIGN_MASK = ~1;
+
+    // Contract C-001 v2.0 §2 step 3: the crop window is ALWAYS the target resolution
+    // (zero scale / zero deformation, invariant I-6). The expansion head-room (W_s >= W_t)
+    // is produced upstream by the control plane (source requests an enlarged capture
+    // resolution); this data-plane math only positions the window.
+    cropWidth = targetConfig_.GetWidth();
+    cropHeight = targetConfig_.GetHeight();
+    if (srcWidth == cropWidth && srcHeight == cropHeight) {
+        // No expansion head-room (includes the degrade-to-target-itself cases): pass through.
+        return false;
+    }
+    // Even-alignment verification (I420 2x2 chroma) and containment precondition; a violation
+    // is a defensive pass-through (upstream selection guarantees W_t/H_t even and <= source).
+    if (cropWidth <= 0 || cropHeight <= 0 || (cropWidth % HALF_DIVISOR) != 0 ||
+        (cropHeight % HALF_DIVISOR) != 0 || cropWidth > srcWidth || cropHeight > srcHeight) {
+        DHLOGE("CropByOffset: invalid target window %{public}dx%{public}d for source "
+            "%{public}dx%{public}d, pass through without crop.",
+            cropWidth, cropHeight, srcWidth, srcHeight);
+        return false;
+    }
+
+    // Window math per contract C-001 v2.0 §2 step 3 (fixed order: multiply before divide,
+    // integer truncation; offset denominator is the TARGET width/height, center base is the
+    // SOURCE center).
+    const int32_t centerX = srcWidth / HALF_DIVISOR +
+        (targetConfig_.GetCropOffsetX() * cropWidth) / PERCENT_BASE;
+    const int32_t centerY = srcHeight / HALF_DIVISOR +
+        (targetConfig_.GetCropOffsetY() * cropHeight) / PERCENT_BASE;
+    const int32_t maxLeft = srcWidth - cropWidth;
+    const int32_t maxTop = srcHeight - cropHeight;
+    left = centerX - cropWidth / HALF_DIVISOR;
+    top = centerY - cropHeight / HALF_DIVISOR;
+    // D-6 kept: clamp in pixel domain first (offset discount instead of stretching), then
+    // even-align downwards for I420 2x2 chroma sampling.
+    left = (left < 0) ? 0 : ((left > maxLeft) ? maxLeft : left);
+    top = (top < 0) ? 0 : ((top > maxTop) ? maxTop : top);
+    left &= EVEN_ALIGN_MASK;
+    top &= EVEN_ALIGN_MASK;
+
+    // Final containment check per contract §2 step 3; on failure the params do not take
+    // effect -- pass through with a single ERROR log (defensive guard, unreachable for the
+    // clamped math above with an even, in-range target).
+    if (left < 0 || top < 0 || left + cropWidth > srcWidth || top + cropHeight > srcHeight) {
+        DHLOGE("CropByOffset: window (%{public}d,%{public}d,%{public}d,%{public}d) out of source "
+            "%{public}dx%{public}d, pass through without crop.",
+            left, top, cropWidth, cropHeight, srcWidth, srcHeight);
+        return false;
+    }
+    return true;
+}
+
+bool ScaleConvertProcess::CopyCropPlanesByOffset(const ImageUnitInfo& sourceConfig, uint8_t *dstY,
+    uint8_t *dstU, uint8_t *dstV, int32_t left, int32_t top, int32_t cropWidth, int32_t cropHeight)
+{
+    const int32_t srcWidth = sourceConfig.width;
+    const int32_t srcHeight = sourceConfig.height;
+    const uint8_t *srcY = sourceConfig.imgData->Data();
+    const uint8_t *srcU = srcY + static_cast<size_t>(srcWidth) * srcHeight;
+    const uint8_t *srcV = srcU + static_cast<size_t>(srcWidth / Y2UV_RATIO) * (srcHeight / Y2UV_RATIO);
+    for (int32_t row = 0; row < cropHeight; ++row) {
+        const uint8_t *srcRow = srcY + static_cast<size_t>(top + row) * srcWidth + left;
+        errno_t err = memcpy_s(dstY + static_cast<size_t>(row) * cropWidth, cropWidth, srcRow, cropWidth);
+        if (err != EOK) {
+            DHLOGE("CropByOffset: memcpy_s failed for Y plane at row %{public}d", row);
+            return false;
+        }
+    }
+    for (int32_t row = 0; row < cropHeight / Y2UV_RATIO; ++row) {
+        const uint8_t *srcRow = srcU + static_cast<size_t>(top / Y2UV_RATIO + row) * (srcWidth / Y2UV_RATIO) +
+            left / Y2UV_RATIO;
+        errno_t err = memcpy_s(dstU + static_cast<size_t>(row) * (cropWidth / Y2UV_RATIO),
+            cropWidth / Y2UV_RATIO, srcRow, cropWidth / Y2UV_RATIO);
+        if (err != EOK) {
+            DHLOGE("CropByOffset: memcpy_s failed for U plane at row %{public}d", row);
+            return false;
+        }
+    }
+    for (int32_t row = 0; row < cropHeight / Y2UV_RATIO; ++row) {
+        const uint8_t *srcRow = srcV + static_cast<size_t>(top / Y2UV_RATIO + row) * (srcWidth / Y2UV_RATIO) +
+            left / Y2UV_RATIO;
+        errno_t err = memcpy_s(dstV + static_cast<size_t>(row) * (cropWidth / Y2UV_RATIO),
+            cropWidth / Y2UV_RATIO, srcRow, cropWidth / Y2UV_RATIO);
+        if (err != EOK) {
+            DHLOGE("CropByOffset: memcpy_s failed for V plane at row %{public}d", row);
+            return false;
+        }
+    }
+    return true;
+}
+
+namespace {
+// TASK-12 (F-1 fix, contract C-001 v2.1 §2 passthrough clause) file-local helpers. They are
+// translation-unit local (anonymous namespace) instead of class members because the TASK-12
+// scope is limited to scale_convert_process.cpp (+ its test); a private member declaration
+// would require editing scale_convert_process.h, which is out of scope. Extracting them also
+// keeps ProcessData within the nbnc <= 50 budget while the default / different-format
+// behavior stays identical.
+
+// Moves the cropped frame into the existing dstBuf. This is an output transfer, NOT a new
+// per-frame allocation: dstBuf is already allocated by ProcessData and the cropped frame
+// reuses the single cropBuf the crop path allocates. memcpy_s rejects null/short buffers.
+int32_t CopyCroppedFrameToDstBuf(const ImageUnitInfo& srcImgInfo, const std::shared_ptr<DataBuffer>& dstBuf)
+{
+    if (srcImgInfo.imgData == nullptr) {
+        DHLOGE("Same-format passthrough: cropped frame data is null.");
+        return DCAMERA_BAD_OPERATE;
+    }
+    errno_t err = memcpy_s(dstBuf->Data(), dstBuf->Size(), srcImgInfo.imgData->Data(), srcImgInfo.imgSize);
+    if (err != EOK) {
+        DHLOGE("Same-format passthrough copy failed, err %{public}d.", err);
+        return DCAMERA_BAD_OPERATE;
+    }
+    return DCAMERA_OK;
+}
+
+// Finalizes the output buffer exactly as the existing ScaleConvert path does (int properties
+// + frame/EIS metadata + dump) and returns the single-element output vector; the ConvertDone
+// call stays in ProcessData (member scope).
+std::vector<std::shared_ptr<DataBuffer>> PrepareOutputBuffer(const std::shared_ptr<DataBuffer>& dstBuf,
+    const std::shared_ptr<DataBuffer>& srcBuf, const VideoConfigParams& processedConfig, FILE* dumpFile)
+{
+    dstBuf->frameInfo_ = srcBuf->frameInfo_;
+    dstBuf->SetInt32("Videoformat", static_cast<int32_t>(processedConfig.GetVideoformat()));
+    dstBuf->SetInt32("alignedWidth", processedConfig.GetWidth());
+    dstBuf->SetInt32("alignedHeight", processedConfig.GetHeight());
+    dstBuf->SetInt32("width", processedConfig.GetWidth());
+    dstBuf->SetInt32("height", processedConfig.GetHeight());
+    dstBuf->eisInfo_ = srcBuf->eisInfo_;
+    DumpFileUtil::WriteDumpFile(dumpFile, static_cast<void *>(dstBuf->Data()), dstBuf->Size());
+    std::vector<std::shared_ptr<DataBuffer>> outputBuffers;
+    outputBuffers.push_back(dstBuf);
+    return outputBuffers;
+}
+} // namespace
+
 int ScaleConvertProcess::ProcessData(std::vector<std::shared_ptr<DataBuffer>>& inputBuffers)
 {
     int64_t startScaleTime = GetNowTimeStampUs();
@@ -216,26 +401,40 @@ int ScaleConvertProcess::ProcessData(std::vector<std::shared_ptr<DataBuffer>>& i
     ImageUnitInfo dstImgInfo = { processedConfig_.GetVideoformat(), processedConfig_.GetWidth(),
         processedConfig_.GetHeight(), processedConfig_.GetWidth(), processedConfig_.GetHeight(),
         processedConfig_.GetWidth() * processedConfig_.GetHeight(), dstBuf->Size(), dstBuf };
-    if (targetConfig_.GetIsSystemSwitch()) {
-        Crop(srcImgInfo, dstImgInfo);
-    }
-    if (ScaleConvert(srcImgInfo, dstImgInfo) != DCAMERA_OK) {
+    DoCropDispatch(srcImgInfo, dstImgInfo);
+    // F-1 fix (contract C-001 v2.1 §2 passthrough clause): the v2 crop window always equals the
+    // dst resolution, so a same-format session (e.g. I420 -> I420) lands on the baseline
+    // CheckScaleConvertInfo reject clause (dst size == src aligned size AND same format) and
+    // would fail EVERY frame with DCAMERA_BAD_OPERATE. When the precise three-element guard
+    // holds -- offset crop enabled AND cropped frame size == dst AND cropped frame format ==
+    // dst -- emit the cropped frame with zero scale, bypassing ScaleConvert. Any element false
+    // keeps the existing ScaleConvert path (default / different-format behavior unchanged).
+    const bool sameFormatPassthrough = targetConfig_.HasImageOffsetCrop() &&
+        srcImgInfo.width == dstImgInfo.width && srcImgInfo.height == dstImgInfo.height &&
+        srcImgInfo.colorFormat == dstImgInfo.colorFormat;
+    if (sameFormatPassthrough) {
+        if (CopyCroppedFrameToDstBuf(srcImgInfo, dstBuf) != DCAMERA_OK) {
+            return DCAMERA_BAD_OPERATE;
+        }
+    } else if (ScaleConvert(srcImgInfo, dstImgInfo) != DCAMERA_OK) {
         DHLOGE("ScaleConvertProcess : Scale convert failed.");
         return DCAMERA_BAD_OPERATE;
     }
 
-    dstBuf->frameInfo_ = inputBuffers[0]->frameInfo_;
-    dstBuf->SetInt32("Videoformat", static_cast<int32_t>(processedConfig_.GetVideoformat()));
-    dstBuf->SetInt32("alignedWidth", processedConfig_.GetWidth());
-    dstBuf->SetInt32("alignedHeight", processedConfig_.GetHeight());
-    dstBuf->SetInt32("width", processedConfig_.GetWidth());
-    dstBuf->SetInt32("height", processedConfig_.GetHeight());
-    dstBuf->eisInfo_ = inputBuffers[0]->eisInfo_;
-
-    DumpFileUtil::WriteDumpFile(dumpFile_, static_cast<void *>(dstBuf->Data()), dstBuf->Size());
-    std::vector<std::shared_ptr<DataBuffer>> outputBuffers;
-    outputBuffers.push_back(dstBuf);
+    std::vector<std::shared_ptr<DataBuffer>> outputBuffers =
+        PrepareOutputBuffer(dstBuf, inputBuffers[0], processedConfig_, dumpFile_);
     return ConvertDone(outputBuffers);
+}
+
+void ScaleConvertProcess::DoCropDispatch(ImageUnitInfo& srcImgInfo, ImageUnitInfo& dstImgInfo)
+{
+    if (targetConfig_.GetIsSystemSwitch()) {
+        if (targetConfig_.HasImageOffsetCrop()) {
+            CropByOffset(srcImgInfo, dstImgInfo);
+        } else {
+            Crop(srcImgInfo, dstImgInfo);
+        }
+    }
 }
 
 void ScaleConvertProcess::CalculateBuffSize(size_t& dstBuffSize)

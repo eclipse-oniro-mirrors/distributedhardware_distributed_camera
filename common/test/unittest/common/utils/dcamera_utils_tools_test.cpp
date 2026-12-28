@@ -1,5 +1,5 @@
 /*
- * Copyright (c) 2022-2025 Huawei Device Co., Ltd.
+ * Copyright (c) 2022-2026 Huawei Device Co., Ltd.
  * Licensed under the Apache License, Version 2.0 (the "License");
  * you may not use this file except in compliance with the License.
  * You may obtain a copy of the License at
@@ -401,6 +401,233 @@ HWTEST_F(DcameraUtilsToolsTest, GetExpoTime_001, TestSize.Level1)
     DCameraExpoTime::GetInstance().expoQueue_.push(1);
     ret = DCameraExpoTime::GetInstance().GetExpoTime();
     EXPECT_EQ(ret, 1);
+}
+
+/**
+ * @tc.name: dcamera_utils_tools_image_offset_crop_001
+ * @tc.desc: Verify SetImageOffsetCrop then GetImageOffsetCrop hits with both values consistent.
+ * @tc.type: FUNC
+ * @tc.require: Issue Number
+ */
+HWTEST_F(DcameraUtilsToolsTest, dcamera_utils_tools_image_offset_crop_001, TestSize.Level1)
+{
+    std::string devId = "offsetCropDevA";
+    int32_t res = DCameraImageOffsetCropInfo::GetInstance().SetImageOffsetCrop(devId, -20, 0);
+    EXPECT_EQ(res, DCAMERA_OK);
+
+    DCameraImageOffsetCropItem item;
+    bool ret = DCameraImageOffsetCropInfo::GetInstance().GetImageOffsetCrop(devId, item);
+    EXPECT_TRUE(ret);
+    EXPECT_EQ(item.GetOffsetX(), -20);
+    EXPECT_EQ(item.GetOffsetY(), 0);
+
+    res = DCameraImageOffsetCropInfo::GetInstance().ClearImageOffsetCrop(devId);
+    EXPECT_EQ(res, DCAMERA_OK);
+}
+
+/**
+ * @tc.name: dcamera_utils_tools_image_offset_crop_002
+ * @tc.desc: Verify GetImageOffsetCrop returns false for a devId never set.
+ * @tc.type: FUNC
+ * @tc.require: Issue Number
+ */
+HWTEST_F(DcameraUtilsToolsTest, dcamera_utils_tools_image_offset_crop_002, TestSize.Level1)
+{
+    std::string devId = "offsetCropDevNeverSet";
+    DCameraImageOffsetCropItem item;
+    bool ret = DCameraImageOffsetCropInfo::GetInstance().GetImageOffsetCrop(devId, item);
+    EXPECT_FALSE(ret);
+}
+
+/**
+ * @tc.name: dcamera_utils_tools_image_offset_crop_003
+ * @tc.desc: Verify two devIds are isolated from each other.
+ * @tc.type: FUNC
+ * @tc.require: Issue Number
+ */
+HWTEST_F(DcameraUtilsToolsTest, dcamera_utils_tools_image_offset_crop_003, TestSize.Level1)
+{
+    std::string devIdA = "offsetCropDevA";
+    std::string devIdB = "offsetCropDevB";
+    int32_t res = DCameraImageOffsetCropInfo::GetInstance().SetImageOffsetCrop(devIdA, -20, 0);
+    EXPECT_EQ(res, DCAMERA_OK);
+    res = DCameraImageOffsetCropInfo::GetInstance().SetImageOffsetCrop(devIdB, 25, 10);
+    EXPECT_EQ(res, DCAMERA_OK);
+
+    DCameraImageOffsetCropItem itemA;
+    bool ret = DCameraImageOffsetCropInfo::GetInstance().GetImageOffsetCrop(devIdA, itemA);
+    EXPECT_TRUE(ret);
+    EXPECT_EQ(itemA.GetOffsetX(), -20);
+    EXPECT_EQ(itemA.GetOffsetY(), 0);
+
+    DCameraImageOffsetCropItem itemB;
+    ret = DCameraImageOffsetCropInfo::GetInstance().GetImageOffsetCrop(devIdB, itemB);
+    EXPECT_TRUE(ret);
+    EXPECT_EQ(itemB.GetOffsetX(), 25);
+    EXPECT_EQ(itemB.GetOffsetY(), 10);
+
+    res = DCameraImageOffsetCropInfo::GetInstance().ClearImageOffsetCrop(devIdA);
+    EXPECT_EQ(res, DCAMERA_OK);
+    ret = DCameraImageOffsetCropInfo::GetInstance().GetImageOffsetCrop(devIdA, itemA);
+    EXPECT_FALSE(ret);
+    ret = DCameraImageOffsetCropInfo::GetInstance().GetImageOffsetCrop(devIdB, itemB);
+    EXPECT_TRUE(ret);
+
+    res = DCameraImageOffsetCropInfo::GetInstance().ClearImageOffsetCrop(devIdB);
+    EXPECT_EQ(res, DCAMERA_OK);
+}
+
+/**
+ * @tc.name: dcamera_utils_tools_image_offset_crop_004
+ * @tc.desc: Verify Get returns false after Clear and a second Clear is idempotent with DCAMERA_OK.
+ * @tc.type: FUNC
+ * @tc.require: Issue Number
+ */
+HWTEST_F(DcameraUtilsToolsTest, dcamera_utils_tools_image_offset_crop_004, TestSize.Level1)
+{
+    std::string devId = "offsetCropDevC";
+    int32_t res = DCameraImageOffsetCropInfo::GetInstance().SetImageOffsetCrop(devId, 10, 20);
+    EXPECT_EQ(res, DCAMERA_OK);
+
+    res = DCameraImageOffsetCropInfo::GetInstance().ClearImageOffsetCrop(devId);
+    EXPECT_EQ(res, DCAMERA_OK);
+
+    DCameraImageOffsetCropItem item;
+    bool ret = DCameraImageOffsetCropInfo::GetInstance().GetImageOffsetCrop(devId, item);
+    EXPECT_FALSE(ret);
+
+    res = DCameraImageOffsetCropInfo::GetInstance().ClearImageOffsetCrop(devId);
+    EXPECT_EQ(res, DCAMERA_OK);
+}
+
+/**
+ * @tc.name: dcamera_utils_tools_sink_resolution_info_001
+ * @tc.desc: Verify SetResolutionList then GetResolutionList hits with multiple pairs, re-Set overwrites.
+ * @tc.type: FUNC
+ * @tc.require: Issue Number
+ */
+HWTEST_F(DcameraUtilsToolsTest, dcamera_utils_tools_sink_resolution_info_001, TestSize.Level1)
+{
+    std::string devId = "sinkResDevA";
+    std::vector<std::pair<int32_t, int32_t>> list = { {640, 480}, {1280, 720}, {1920, 1080} };
+    int32_t res = DCameraSinkResolutionInfo::GetInstance().SetResolutionList(devId, list);
+    EXPECT_EQ(res, DCAMERA_OK);
+
+    std::vector<std::pair<int32_t, int32_t>> outList;
+    bool ret = DCameraSinkResolutionInfo::GetInstance().GetResolutionList(devId, outList);
+    EXPECT_TRUE(ret);
+    EXPECT_EQ(outList.size(), list.size());
+    EXPECT_TRUE(outList == list);
+
+    std::vector<std::pair<int32_t, int32_t>> newList = { {320, 240} };
+    res = DCameraSinkResolutionInfo::GetInstance().SetResolutionList(devId, newList);
+    EXPECT_EQ(res, DCAMERA_OK);
+    outList.clear();
+    ret = DCameraSinkResolutionInfo::GetInstance().GetResolutionList(devId, outList);
+    EXPECT_TRUE(ret);
+    EXPECT_EQ(outList.size(), newList.size());
+    EXPECT_TRUE(outList == newList);
+
+    res = DCameraSinkResolutionInfo::GetInstance().ClearResolutionList(devId);
+    EXPECT_EQ(res, DCAMERA_OK);
+}
+
+/**
+ * @tc.name: dcamera_utils_tools_sink_resolution_info_002
+ * @tc.desc: Verify GetResolutionList returns false for a devId never set.
+ * @tc.type: FUNC
+ * @tc.require: Issue Number
+ */
+HWTEST_F(DcameraUtilsToolsTest, dcamera_utils_tools_sink_resolution_info_002, TestSize.Level1)
+{
+    std::string devId = "sinkResDevNeverSet";
+    std::vector<std::pair<int32_t, int32_t>> outList;
+    bool ret = DCameraSinkResolutionInfo::GetInstance().GetResolutionList(devId, outList);
+    EXPECT_FALSE(ret);
+}
+
+/**
+ * @tc.name: dcamera_utils_tools_sink_resolution_info_003
+ * @tc.desc: Verify two devIds are isolated from each other.
+ * @tc.type: FUNC
+ * @tc.require: Issue Number
+ */
+HWTEST_F(DcameraUtilsToolsTest, dcamera_utils_tools_sink_resolution_info_003, TestSize.Level1)
+{
+    std::string devIdA = "sinkResDevA";
+    std::string devIdB = "sinkResDevB";
+    std::vector<std::pair<int32_t, int32_t>> listA = { {640, 480}, {1280, 720} };
+    std::vector<std::pair<int32_t, int32_t>> listB = { {1920, 1080} };
+    int32_t res = DCameraSinkResolutionInfo::GetInstance().SetResolutionList(devIdA, listA);
+    EXPECT_EQ(res, DCAMERA_OK);
+    res = DCameraSinkResolutionInfo::GetInstance().SetResolutionList(devIdB, listB);
+    EXPECT_EQ(res, DCAMERA_OK);
+
+    std::vector<std::pair<int32_t, int32_t>> outListA;
+    bool ret = DCameraSinkResolutionInfo::GetInstance().GetResolutionList(devIdA, outListA);
+    EXPECT_TRUE(ret);
+    EXPECT_TRUE(outListA == listA);
+
+    std::vector<std::pair<int32_t, int32_t>> outListB;
+    ret = DCameraSinkResolutionInfo::GetInstance().GetResolutionList(devIdB, outListB);
+    EXPECT_TRUE(ret);
+    EXPECT_TRUE(outListB == listB);
+
+    res = DCameraSinkResolutionInfo::GetInstance().ClearResolutionList(devIdA);
+    EXPECT_EQ(res, DCAMERA_OK);
+    ret = DCameraSinkResolutionInfo::GetInstance().GetResolutionList(devIdA, outListA);
+    EXPECT_FALSE(ret);
+    ret = DCameraSinkResolutionInfo::GetInstance().GetResolutionList(devIdB, outListB);
+    EXPECT_TRUE(ret);
+
+    res = DCameraSinkResolutionInfo::GetInstance().ClearResolutionList(devIdB);
+    EXPECT_EQ(res, DCAMERA_OK);
+}
+
+/**
+ * @tc.name: dcamera_utils_tools_sink_resolution_info_004
+ * @tc.desc: Verify Get returns false after Clear and a second Clear is idempotent with DCAMERA_OK.
+ * @tc.type: FUNC
+ * @tc.require: Issue Number
+ */
+HWTEST_F(DcameraUtilsToolsTest, dcamera_utils_tools_sink_resolution_info_004, TestSize.Level1)
+{
+    std::string devId = "sinkResDevC";
+    std::vector<std::pair<int32_t, int32_t>> list = { {1280, 720} };
+    int32_t res = DCameraSinkResolutionInfo::GetInstance().SetResolutionList(devId, list);
+    EXPECT_EQ(res, DCAMERA_OK);
+
+    res = DCameraSinkResolutionInfo::GetInstance().ClearResolutionList(devId);
+    EXPECT_EQ(res, DCAMERA_OK);
+
+    std::vector<std::pair<int32_t, int32_t>> outList;
+    bool ret = DCameraSinkResolutionInfo::GetInstance().GetResolutionList(devId, outList);
+    EXPECT_FALSE(ret);
+
+    res = DCameraSinkResolutionInfo::GetInstance().ClearResolutionList(devId);
+    EXPECT_EQ(res, DCAMERA_OK);
+}
+
+/**
+ * @tc.name: dcamera_utils_tools_sink_resolution_info_005
+ * @tc.desc: Verify setting an empty list then Get returns true with an empty list.
+ * @tc.type: FUNC
+ * @tc.require: Issue Number
+ */
+HWTEST_F(DcameraUtilsToolsTest, dcamera_utils_tools_sink_resolution_info_005, TestSize.Level1)
+{
+    std::string devId = "sinkResDevEmpty";
+    std::vector<std::pair<int32_t, int32_t>> emptyList;
+    int32_t res = DCameraSinkResolutionInfo::GetInstance().SetResolutionList(devId, emptyList);
+    EXPECT_EQ(res, DCAMERA_OK);
+
+    std::vector<std::pair<int32_t, int32_t>> outList;
+    bool ret = DCameraSinkResolutionInfo::GetInstance().GetResolutionList(devId, outList);
+    EXPECT_TRUE(ret);
+    EXPECT_TRUE(outList.empty());
+
+    res = DCameraSinkResolutionInfo::GetInstance().ClearResolutionList(devId);
+    EXPECT_EQ(res, DCAMERA_OK);
 }
 } // namespace DistributedHardware
 } // namespace OHOS
